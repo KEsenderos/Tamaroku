@@ -1,13 +1,13 @@
 'use strict';
-// app.js（球録 v0.3.7）起動・タブの切り替え・更新ボタン・サービスワーカーの登録
+// app.js（球録 v0.4）起動・タブの切り替え・更新ボタン・サービスワーカーの登録
 let currentTab = 'record';
 let swRegistration = null;
 let lastUpdateCheck = 0;
 let updateRequested = false;      // ボタンが押されたときだけ true（初回の起動で読み込み直さないため）
-const TAB_IDS = ['record', 'review', 'settings'];     // 段階2・3で 'review' を足した（6.4）
+const TAB_IDS = ['prep', 'record', 'review', 'settings'];     // 段階2・3で 'review'、v0.4（段階4）で 'prep'（準備）を足した（6.4）
 
 function switchTab(tabId) {
-  if (TAB_IDS.indexOf(tabId) < 0) tabId = 'record';
+  if (TAB_IDS.indexOf(tabId) < 0) tabId = 'prep';
   currentTab = tabId;
   document.querySelectorAll('.tab-btn').forEach(function (b) {
     const on = b.getAttribute('data-tab') === tabId;
@@ -18,6 +18,7 @@ function switchTab(tabId) {
   try { localStorage.setItem(LS_LAST_TAB, tabId); } catch (e) { /* 何もしない */ }
   if (tabId === 'settings') renderSettings();
   if (tabId === 'review') renderReview();
+  if (tabId === 'prep' && R.ready) renderPrep(true);
   if (typeof awakeRefresh === 'function') awakeRefresh();
   window.scrollTo(0, 0);
 }
@@ -85,8 +86,8 @@ function showGlobalMsg(text) {
 async function appStart() {
   applyTheme();
   document.querySelectorAll('.tab-btn').forEach(function (b) { b.addEventListener('click', function () { switchTab(b.getAttribute('data-tab')); }); });
-  let tab = 'record';
-  try { tab = localStorage.getItem(LS_LAST_TAB) || 'record'; } catch (e) { tab = 'record'; }
+  let tab = 'prep';
+  try { tab = localStorage.getItem(LS_LAST_TAB) || 'prep'; } catch (e) { tab = 'prep'; }
   switchTab(tab);
   try {
     await openDb();
@@ -95,6 +96,7 @@ async function appStart() {
   } catch (e) {
     R.dbError = e;
     renderRecord();
+    if (tab === 'prep') renderPrep(true);
     initUpdateNotice();
     return;
   }
@@ -107,5 +109,6 @@ async function appStart() {
   });
   if (tab === 'settings') renderSettings();
   if (tab === 'review') renderReview();
+  if (tab === 'prep') renderPrep(true);
 }
 document.addEventListener('DOMContentLoaded', appStart);

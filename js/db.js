@@ -1,5 +1,5 @@
 'use strict';
-// db.js（球録 v0.3.7）IndexedDB の読み書き・書き出し・取り込み。画面にはさわらない（通知は kyrOn… の関数を呼ぶだけ）
+// db.js（球録 v0.4）IndexedDB の読み書き・書き出し・取り込み。画面にはさわらない（通知は kyrOn… の関数を呼ぶだけ）
 let _db = null;
 let _dbOpening = null;
 
@@ -19,6 +19,8 @@ function openDb() {
         s.createIndex('byGame', 'gameId'); s.createIndex('byPa', 'paId');
       }
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('teams')) db.createObjectStore('teams', { keyPath: 'id' });         // v0.4：チームの登録（DB版2）
+      if (!db.objectStoreNames.contains('players')) db.createObjectStore('players', { keyPath: 'id' });     // v0.4：選手の登録（DB版2）
     };
     req.onsuccess = function () {
       _db = req.result;
@@ -263,6 +265,86 @@ function updatePitchMarksTx(pitchId, marks) {
   });
 }
 
+// ---- 準備タブ：チーム・選手の登録と、対戦の開始（5.12。v0.4）----
+function isTeamName(v) { return typeof v === 'string' && v.length >= 1 && v.length <= NAME_MAX; }
+function validTeam(t) { return isObj(t) && typeof t.id === 'string' && isTeamName(t.name) && typeof t.createdAt === 'number'; }
+function validPlayer(p) {
+  return isObj(p) && typeof p.id === 'string' && isNameStr(p.name) && typeof p.createdAt === 'number' &&
+    (p.teamId === null || typeof p.teamId === 'string') &&
+    typeof p.isPitcher === 'boolean' && typeof p.isBatter === 'boolean' &&
+    (p.throwHand === 'R' || p.throwHand === 'L') && (p.side === 'R' || p.side === 'L') &&
+    Array.isArray(p.pitchTypes) && p.pitchTypes.length <= PITCHTYPE_LIST_MAX && p.pitchTypes.every(function (c) { return typeof c === 'string' && c.length >= 1 && c.length <= 4; });
+}
+// 戻り値：{ teams:[…], players:[…] }（名前の順に並べる。壊れた1件は、読み飛ばす）
+function listRoster() {
+  return dbTx(['teams', 'players'], 'readonly', function (tx, setRes) {
+    let teams, players;
+    const done = function () {
+      if (!teams || !players) return;
+      const byName = function (a, b) { return a.name < b.name ? -1 : (a.name > b.name ? 1 : (a.id < b.id ? -1 : 1)); };
+      setRes({ teams: teams.filter(validTeam).sort(byName), players: players.filter(validPlayer).sort(byName) });
+    };
+    tx.objectStore('teams').getAll().onsuccess = function (e) { teams = e.target.result; done(); };
+    tx.objectStore('players').getAll().onsuccess = function (e) { players = e.target.result; done(); };
+  });
+}
+// 同じ名前のチームは作れない。上限（TEAM_MAX）を超えるときは、保存しない
+function saveTeamTx(team) {
+  return dbTx(['teams'], 'readwrite', function (tx, setRes, fail) {
+    const ts = tx.objectStore('teams');
+    if (!validTeam(team)) { fail('チームの名前は、1〜' + NAME_MAX + '字で入れてください'); return; }
+    ts.getAll().onsuccess = function (e) {
+      const all = e.target.result;
+      if (all.some(function (t) { return t.id !== team.id && t.name === team.name; })) { fail('同じ名前のチームがあります'); return; }
+      if (!all.some(function (t) { return t.id === team.id; }) && all.length >= TEAM_MAX) { fail('チームは ' + TEAM_MAX + ' までです'); return; }
+      ts.put(team); setRes(team);
+    };
+  });
+}
+// チームを消す：そのチームの選手は「所属なし」（teamId = null）にする。記録（試合・打席・球）は変えない
+function deleteTeamTx(teamId) {
+  return dbTx(['teams', 'players'], 'readwrite', function (tx, setRes) {
+    tx.objectStore('teams').delete(teamId);
+    const ps = tx.objectStore('players');
+    ps.getAll().onsuccess = function (e) {
+      let n = 0;
+      e.target.result.forEach(function (p) { if (p.teamId === teamId) { ps.put(Object.assign({}, p, { teamId: null })); n += 1; } });
+      setRes(n);
+    };
+  });
+}
+// 同じチーム（または所属なし）に、同じ名前の選手は作れない。上限（PLAYER_MAX）を超えるときは、保存しない
+function savePlayerTx(player) {
+  return dbTx(['teams', 'players'], 'readwrite', function (tx, setRes, fail) {
+    if (!validPlayer(player)) { fail('選手の情報が正しくありません'); return; }
+    if (!player.isPitcher && !player.isBatter) { fail('投手か打者の、どちらかにチェックを入れてください'); return; }
+    if (player.isPitcher && player.pitchTypes.length < 1) { fail('投手は、球種を1つ以上選んでください'); return; }
+    const ps = tx.objectStore('players');
+    const go = function () {
+      ps.getAll().onsuccess = function (e) {
+        const all = e.target.result;
+        if (all.some(function (p) { return p.id !== player.id && p.name === player.name && (p.teamId || null) === (player.teamId || null); })) { fail('同じチームに、同じ名前の選手がいます'); return; }
+        if (!all.some(function (p) { return p.id === player.id; }) && all.length >= PLAYER_MAX) { fail('選手は ' + PLAYER_MAX + ' 人までです'); return; }
+        ps.put(player); setRes(player);
+      };
+    };
+    if (player.teamId === null) { go(); return; }
+    tx.objectStore('teams').get(player.teamId).onsuccess = function (e) { if (!e.target.result) { fail('そのチームは、もうありません'); return; } go(); };
+  });
+}
+function deletePlayerTx(playerId) {
+  return dbTx(['players'], 'readwrite', function (tx) { tx.objectStore('players').delete(playerId); });
+}
+// ［記録へ進む］：試合（新しい試合・投手や打者を足した試合）と、はじめる打席を、1つのトランザクションで書く。liveSit は、game に入れてから渡す
+function startMatchupTx(game, pa) {
+  return dbTx(['games', 'pas'], 'readwrite', function (tx, setRes, fail) {
+    if (!game || !pa || pa.gameId !== game.id || game.liveSit.openPaId !== pa.id) { fail('対戦の情報が正しくありません'); return; }
+    tx.objectStore('games').put(game);
+    tx.objectStore('pas').put(pa);
+    setRes({ game: game, pa: pa });
+  });
+}
+
 // ---- 試合 ----
 function saveGameTx(game) {
   return dbTx(['games'], 'readwrite', function (tx) { tx.objectStore('games').put(game); });
@@ -317,9 +399,11 @@ function countPitchTypeUse(code) {
 
 // ---- 書き出し ----
 function buildBackup() {
-  return dbTx(['games', 'pas', 'pitches', 'meta'], 'readonly', function (tx, setRes) {
-    const out = { app: 'kyr', schemaVersion: SCHEMA_VERSION, appVersion: APP_VERSION, exportedAt: Date.now(), meta: { pitchTypes: null }, games: null, pas: null, pitches: null };
-    const done = function () { if (out.games && out.pas && out.pitches && out.meta.pitchTypes) setRes(out); };
+  return dbTx(['games', 'pas', 'pitches', 'meta', 'teams', 'players'], 'readonly', function (tx, setRes) {
+    const out = { app: 'kyr', schemaVersion: SCHEMA_VERSION, appVersion: APP_VERSION, exportedAt: Date.now(), meta: { pitchTypes: null }, games: null, pas: null, pitches: null, teams: null, players: null };
+    const done = function () { if (out.games && out.pas && out.pitches && out.teams && out.players && out.meta.pitchTypes) setRes(out); };
+    tx.objectStore('teams').getAll().onsuccess = function (e) { out.teams = e.target.result; done(); };
+    tx.objectStore('players').getAll().onsuccess = function (e) { out.players = e.target.result; done(); };
     tx.objectStore('games').getAll().onsuccess = function (e) { out.games = e.target.result; done(); };
     tx.objectStore('pas').getAll().onsuccess = function (e) { out.pas = e.target.result; done(); };
     tx.objectStore('pitches').getAll().onsuccess = function (e) { out.pitches = e.target.result; done(); };
@@ -381,7 +465,9 @@ function validateBackup(obj) {
   if (typeof obj.schemaVersion !== 'number' || !Number.isInteger(obj.schemaVersion) || obj.schemaVersion < 1) return { ok: false, errors: ['版の情報が読めません'], counts: null };
   if (obj.schemaVersion > SCHEMA_VERSION) return { ok: false, errors: ['新しい版のアプリで書き出された記録です'], counts: null };
   if (!Array.isArray(obj.games) || !Array.isArray(obj.pas) || !Array.isArray(obj.pitches)) return { ok: false, errors: ['試合・打席・球の一覧が読めません'], counts: null };
+  if ((obj.teams !== undefined && !Array.isArray(obj.teams)) || (obj.players !== undefined && !Array.isArray(obj.players))) return { ok: false, errors: ['チーム・選手の一覧が読めません'], counts: null };
   const counts = { games: obj.games.length, pas: obj.pas.length, pitches: obj.pitches.length };
+  if ((obj.teams && obj.teams.length > TEAM_MAX) || (obj.players && obj.players.length > PLAYER_MAX)) return { ok: false, errors: ['チーム・選手の件数が上限を超えています（チーム' + TEAM_MAX + '・選手' + PLAYER_MAX + '）'], counts: counts };
   if (counts.games > IMPORT_MAX_GAMES || counts.pas > IMPORT_MAX_PAS || counts.pitches > IMPORT_MAX_PITCHES) return { ok: false, errors: ['件数が上限を超えています（試合' + IMPORT_MAX_GAMES + '・打席' + IMPORT_MAX_PAS + '・球' + IMPORT_MAX_PITCHES + '）'], counts: counts };
   // 球種の一覧
   let codes = DEFAULT_PITCH_TYPES.map(function (t) { return t.code; });
@@ -393,14 +479,31 @@ function validateBackup(obj) {
       else { codes = pt.map(function (t) { return t.code; }); pt.forEach(function (t) { if (t.name.length > PITCHTYPE_NAME_MAX * 2 || t.code.length > 4) bad('球種の名前・コードが長すぎます'); }); }
     }
   }
+  const teamIds = new Set(); const playerIds = new Set();
+  (obj.teams || []).forEach(function (t, i) {
+    if (!validTeam(t)) { bad('チーム' + (i + 1) + '：読めません'); return; }
+    if (teamIds.has(t.id)) { bad('チームのIDが重なっています'); return; }
+    teamIds.add(t.id);
+  });
+  (obj.players || []).forEach(function (p, i) {
+    if (!validPlayer(p)) { bad('選手' + (i + 1) + '：読めません'); return; }
+    if (playerIds.has(p.id)) { bad('選手のIDが重なっています'); return; }
+    playerIds.add(p.id);
+    if (p.teamId !== null && !teamIds.has(p.teamId) && !(obj.teams || []).some(function (t) { return t && t.id === p.teamId; })) bad('選手' + (i + 1) + '：存在しないチームに属しています');
+  });
+  // 試合の投手・打者に添える、選手・チームの情報（省略してよい）
+  const validEntryExtra = function (e) {
+    return (e.playerId === undefined || typeof e.playerId === 'string') && (e.teamId === undefined || e.teamId === null || typeof e.teamId === 'string') &&
+      (e.teamName === undefined || e.teamName === null || (typeof e.teamName === 'string' && e.teamName.length <= NAME_MAX));
+  };
   const gameIds = new Map(); const paGame = new Map(); const pitchIds = new Set();
   obj.games.forEach(function (g, i) {
     if (!isObj(g) || typeof g.id !== 'string') { bad('試合' + (i + 1) + '：IDが読めません'); return; }
     if (gameIds.has(g.id)) { bad('試合のIDが重なっています'); return; }
     gameIds.set(g.id, true);
     if (typeof g.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(g.date)) bad('試合' + (i + 1) + '：日付が読めません');
-    if (!Array.isArray(g.pitchers) || g.pitchers.length < 1 || g.pitchers.length > 30 || !g.pitchers.every(function (p) { return isObj(p) && isNameStr(p.name) && (p.hand === 'R' || p.hand === 'L') && Array.isArray(p.pitchTypes) && p.pitchTypes.every(function (c) { return typeof c === 'string'; }); })) bad('試合' + (i + 1) + '：投手の情報が読めません');
-    if (!Array.isArray(g.batters) || g.batters.length > 30 || !g.batters.every(function (b) { return isObj(b) && typeof b.id === 'string' && isNameStr(b.name) && (b.side === 'R' || b.side === 'L'); })) bad('試合' + (i + 1) + '：打者の情報が読めません');
+    if (!Array.isArray(g.pitchers) || g.pitchers.length < 1 || g.pitchers.length > 30 || !g.pitchers.every(function (p) { return isObj(p) && isNameStr(p.name) && (p.hand === 'R' || p.hand === 'L') && Array.isArray(p.pitchTypes) && p.pitchTypes.every(function (c) { return typeof c === 'string'; }) && validEntryExtra(p); })) bad('試合' + (i + 1) + '：投手の情報が読めません');
+    if (!Array.isArray(g.batters) || g.batters.length > 30 || !g.batters.every(function (b) { return isObj(b) && typeof b.id === 'string' && isNameStr(b.name) && (b.side === 'R' || b.side === 'L') && validEntryExtra(b); })) bad('試合' + (i + 1) + '：打者の情報が読めません');
     if (!validSit(g.liveSit) || (g.liveSit.openPaId !== null && typeof g.liveSit.openPaId !== 'string')) bad('試合' + (i + 1) + '：状況が範囲外です');
     if (!isInt(g.batterSeq, 0, 1000000)) bad('試合' + (i + 1) + '：打者の番号が読めません');
     if (typeof g.createdAt !== 'number') bad('試合' + (i + 1) + '：作った時刻が読めません');
@@ -416,6 +519,7 @@ function validateBackup(obj) {
     if (a.endType !== null && END_TYPES.indexOf(a.endType) < 0) bad('打席' + (i + 1) + '：終わり方が決まった値ではありません');
     if (a.outcome !== null && OUTCOME_ORDER.indexOf(a.outcome) < 0) bad('打席' + (i + 1) + '：結果が決まった値ではありません');
     if (typeof a.startedAt !== 'number') bad('打席' + (i + 1) + '：開始の時刻が読めません');
+    if (a.batterPaNo !== undefined && a.batterPaNo !== null && !isInt(a.batterPaNo, 1, PA_NO_MAX)) bad('打席' + (i + 1) + '：何打席目かが読めません');
   });
   obj.pitches.forEach(function (p, i) {
     if (!isObj(p) || typeof p.id !== 'string') { bad('球' + (i + 1) + '：IDが読めません'); return; }
@@ -445,8 +549,14 @@ function validateBackup(obj) {
   return { ok: errors.length === 0, errors: errors, counts: counts };
 }
 
-// 古い版を、今の版に変換する（今は版1だけなので、そのまま返す。8.7）
-function migrateBackup(obj) { return obj; }
+// 古い版を、今の版に変換する（8.7）。元のオブジェクトは書き換えない。
+// 版1（v0.3.7まで）→版2（v0.4）：チーム・選手の項目がないだけなので、版の数字だけ2にする（足りない項目は、取り込みのとき「登録をそのまま残す」として扱う）
+function migrate_1_to_2(obj) { return Object.assign({}, obj, { schemaVersion: 2 }); }
+function migrateBackup(obj) {
+  let o = obj;
+  if (isObj(o) && o.app === 'kyr' && o.schemaVersion === 1) o = migrate_1_to_2(o);
+  return o;
+}
 
 // mode：'add'（足す）| 'replace'（置き換える）。確認・自動書き出しは、呼ぶ前に画面側で済ませる。戻り値：件数
 async function importBackup(obj, mode) {
@@ -454,15 +564,18 @@ async function importBackup(obj, mode) {
   const v = validateBackup(data);
   if (!v.ok) { const e = new Error(v.errors.join(' / ')); e.validation = v; throw e; }
   const incomingTypes = (data.meta && normalizePitchTypes(data.meta.pitchTypes)) || null;
-  return dbTx(['games', 'pas', 'pitches', 'meta'], 'readwrite', function (tx, setRes) {
-    const gs = tx.objectStore('games'), as = tx.objectStore('pas'), ps = tx.objectStore('pitches'), ms = tx.objectStore('meta');
+  const inTeams = Array.isArray(data.teams) ? data.teams : null;          // 古い版のファイルには、ない（null）。ないときは、いまの登録をそのまま残す
+  const inPlayers = Array.isArray(data.players) ? data.players : null;
+  return dbTx(['games', 'pas', 'pitches', 'meta', 'teams', 'players'], 'readwrite', function (tx, setRes) {
+    const gs = tx.objectStore('games'), as = tx.objectStore('pas'), ps = tx.objectStore('pitches'), ms = tx.objectStore('meta'), ts = tx.objectStore('teams'), ys = tx.objectStore('players');
     if (mode === 'replace') {
       gs.clear(); as.clear(); ps.clear();
       data.games.forEach(function (g) { gs.put(g); });
       data.pas.forEach(function (a) { as.put(a); });
       data.pitches.forEach(function (p) { ps.put(p); });
       if (incomingTypes) ms.put({ key: 'pitchTypes', value: incomingTypes });
-      setRes({ games: data.games.length, pas: data.pas.length, pitches: data.pitches.length, skippedGames: 0 });
+      if (inTeams && inPlayers) { ts.clear(); ys.clear(); inTeams.forEach(function (t) { ts.put(t); }); inPlayers.forEach(function (p) { ys.put(p); }); }
+      setRes({ games: data.games.length, pas: data.pas.length, pitches: data.pitches.length, skippedGames: 0, teams: inTeams ? inTeams.length : 0, players: inPlayers ? inPlayers.length : 0 });
       return;
     }
     // 足す：同じIDの試合は、打席・球ごと丸ごと飛ばす
@@ -486,7 +599,21 @@ async function importBackup(obj, mode) {
             }
             ms.put({ key: 'pitchTypes', value: cur });
           };
-          setRes({ games: addGames.length, pas: nA, pitches: nP, skippedGames: skip.size });
+          // 足す：登録（チーム・選手）は、いまにない番号のものだけ足す（同じ番号は、いまのものを残す）。上限は、超えない
+          let nT = 0, nY = 0;
+          if (inTeams && inPlayers) {
+            ts.getAll().onsuccess = function (te) {
+              const haveT = new Set(te.target.result.map(function (t) { return t.id; })); const nameT = new Set(te.target.result.map(function (t) { return t.name; }));
+              inTeams.forEach(function (t) { if (!haveT.has(t.id) && !nameT.has(t.name) && haveT.size < TEAM_MAX) { ts.put(t); haveT.add(t.id); nameT.add(t.name); nT += 1; } });
+              ys.getAll().onsuccess = function (ye) {
+                const haveY = new Set(ye.target.result.map(function (p) { return p.id; }));
+                inPlayers.forEach(function (p) { if (!haveY.has(p.id) && haveY.size < PLAYER_MAX && (p.teamId === null || haveT.has(p.teamId))) { ys.put(p); haveY.add(p.id); nY += 1; } });
+                setRes({ games: addGames.length, pas: nA, pitches: nP, skippedGames: skip.size, teams: nT, players: nY });
+              };
+            };
+          } else {
+            setRes({ games: addGames.length, pas: nA, pitches: nP, skippedGames: skip.size, teams: 0, players: 0 });
+          }
         };
       };
     };

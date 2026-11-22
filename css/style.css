@@ -62,7 +62,7 @@ button:disabled { opacity: .45; cursor: default; }
 .btn.batter { flex: 1 1 30%; }
 .field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
 .field > span { font-weight: 600; }
-.field input[type="text"], .field input[type="date"], select, .row-form input[type="text"] { min-height: 44px; padding: 8px 10px; border: 1px solid var(--kyr-line); border-radius: 8px; background: var(--kyr-surface); width: 100%; }
+.field input[type="text"], .field input[type="date"], .field input[type="number"], select, .row-form input[type="text"] { min-height: 44px; padding: 8px 10px; border: 1px solid var(--kyr-line); border-radius: 8px; background: var(--kyr-surface); width: 100%; }
 .row-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
 .row-form input[type="text"] { flex: 1 1 140px; width: auto; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px 12px; }
@@ -237,3 +237,10 @@ button:disabled { opacity: .45; cursor: default; }
 .sum-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; }
 .btn.wide { width: 100%; }
 .back-btn { align-self: flex-start; }
+/* v0.4 準備タブ */
+.prep-sec { background: var(--kyr-surface); border: 1px solid var(--kyr-line); border-radius: 12px; padding: 4px 12px 10px; }
+.prep-sec > summary { min-height: 44px; display: flex; align-items: center; font-weight: 700; font-size: 16px; cursor: pointer; }
+.prep-sec .card { margin: 8px 0; }
+.team-row input[type="text"] { flex: 1 1 120px; }
+.py-row .recent-text { line-height: 1.4; }
+#matchup-card .gl-main { margin: 2px 0; }

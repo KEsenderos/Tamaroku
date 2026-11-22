@@ -1,5 +1,5 @@
 'use strict';
-// ui-review.js（球録 v0.3.7）振り返りタブ：試合・打者を選び、「再生」（次の球ボタン）・一覧・ゾーン図・傾向で見る（11章）。
+// ui-review.js（球録 v0.4）振り返りタブ：試合・打者を選び、「再生」（次の球ボタン）・一覧・ゾーン図・傾向で見る（11章）。
 // 表示するだけで、「次はこの球」「待っている球」のような予想は出さない
 
 const RV = {
@@ -11,6 +11,10 @@ const RV = {
 function rvPaOf(p) { for (const a of RV.pas) if (a.id === p.paId) return a; return null; }
 function rvTypeName(code) { return typeInfo(code).name; }
 function sideLabel(s) { return s === 'R' ? '右' : '左'; }
+// 対戦の表示（v0.4）：投手（チーム）→ 打者（チーム）。チーム名は、いまの登録の名前（なければ、記録に残した名前）
+function rvBatterTeam(pa) { const b = (RV.game && pa) ? RV.game.batters.find(function (x) { return x.id === pa.batterId; }) : null; return teamNameOf(b, prepTeamsById()); }
+function rvPitcherTeam(p) { return RV.game ? teamNameOf(pitcherEntryOf(RV.game, p.pitcher), prepTeamsById()) : ''; }
+function rvMatchText(p, pa) { return '投手 ' + withTeam(p.pitcher.name, rvPitcherTeam(p)) + '　→　打者 ' + (pa ? withTeam(pa.batterName, rvBatterTeam(pa)) + '（' + sideLabel(pa.side) + '）　第' + nthPaOf(pa, RV.pas) + '打席' : ''); }
 function countKey(p) { return p.sit.balls + '-' + p.sit.strikes; }
 
 // 選んだ範囲の球（時間順）。batterId・filter（カウント・球種・結果・打席の左右・打席）で絞る
@@ -72,6 +76,7 @@ async function renderReview() {
   try {
     const lg = await listGames();
     RV.games = lg.games;
+    const ro = await listRoster(); PREP.teams = ro.teams; PREP.players = ro.players;
     if (!RV.gameId || !RV.games.some(function (g) { return g.id === RV.gameId; })) {
       RV.gameId = (typeof R !== 'undefined' && R.game && RV.games.some(function (g) { return g.id === R.game.id; })) ? R.game.id : (RV.games[0] ? RV.games[0].id : null);
       RV.batterId = 'ALL'; resetFilter(); RV.idx = -1;
@@ -101,14 +106,14 @@ function drawReview() {
   panel.textContent = '';
   const stack = el('div', { class: 'stack' });
   if (RV.loadErr) { stack.appendChild(el('p', { class: 'notice error', text: (RV.loadErr.code === 'NO_IDB') ? MSG.NO_DB : MSG.SAVE_FAIL(RV.loadErr.message || '不明') })); panel.appendChild(stack); return; }
-  if (!RV.game) { stack.appendChild(el('p', { class: 'notice', text: 'まだ記録がありません。記録タブで試合を始めて、球を記録してください。' })); panel.appendChild(stack); return; }
+  if (!RV.game) { stack.appendChild(el('p', { class: 'notice', text: 'まだ記録がありません。準備タブで対戦を設定して、記録タブで球を記録してください。' })); panel.appendChild(stack); return; }
   refilter();
   // 選ぶ：試合 → 打者（横に並べる）。絞り込みは、ふだんは閉じておく
-  const gameOpts = RV.games.map(function (g) { const p = g.pitchers[g.pitchers.length - 1]; return [g.id, g.date.slice(5).replace('-', '/') + ' ' + p.name]; });
+  const gameOpts = RV.games.map(function (g) { const p = g.pitchers[g.pitchers.length - 1]; return [g.id, g.date.slice(5).replace('-', '/') + ' ' + withTeam(p.name, teamNameOf(p, prepTeamsById()))]; });
   const batters = []; const seen = new Set();
-  RV.pas.forEach(function (a) { if (!seen.has(a.batterId)) { seen.add(a.batterId); batters.push([a.batterId, a.batterName]); } });
+  RV.pas.forEach(function (a) { if (!seen.has(a.batterId)) { seen.add(a.batterId); batters.push([a.batterId, withTeam(a.batterName, rvBatterTeam(a))]); } });
   const paOpts = [['ALL', 'すべて']].concat(RV.pas.filter(function (a) { return RV.batterId === 'ALL' || a.batterId === RV.batterId; }).map(function (a) {
-    return [a.id, '第' + a.paNo + '打席 ' + a.batterName + '（' + sideLabel(a.side) + '）' + (a.endType ? '：' + END_LABEL[a.endType] : '：途中')];
+    return [a.id, '第' + nthPaOf(a, RV.pas) + '打席 ' + a.batterName + '（' + sideLabel(a.side) + '）' + (a.endType ? '：' + END_LABEL[a.endType] : '：途中')];
   }));
   const usedTypes = []; RV.pitches.forEach(function (p) { if (usedTypes.indexOf(p.pitchType) < 0) usedTypes.push(p.pitchType); });
   const sel = el('div', { class: 'sel-card' }, [
@@ -146,7 +151,7 @@ function buildPlay() {
   const fdWrap = el('div', { class: 'fd-wrap' }, field);
   const info = {
     type: el('p', { id: 'rv-type-line', class: 'rv-type' }), react: el('p', { id: 'rv-react', class: 'rv-react' }),
-    who: el('p', { id: 'rv-who', class: 'sub tiny' })
+    match: el('p', { id: 'rv-match', class: 'sub tiny' }), who: el('p', { id: 'rv-who', class: 'sub tiny' })
   };
   const btn = function (id, label, fn) { return el('button', { type: 'button', class: 'btn small', id: id, text: label, onclick: fn }); };
   const next = el('button', { type: 'button', class: 'btn primary big-next', id: 'rv-next', text: '次の球', onclick: function () { rvStep(1); } });
@@ -160,7 +165,7 @@ function buildPlay() {
   drawField(field);
   const box = el('div', { class: 'play' }, [
     el('div', { class: 'stage' }, [svg, fdWrap]),
-    el('div', { class: 'card play-text' }, [info.type, info.react, info.who]),
+    el('div', { class: 'card play-text' }, [info.type, info.react, info.match, info.who]),
     el('div', { class: 'play-ctl' }, [
       el('div', { class: 'btn-row' }, [prev, next]),
       el('div', { class: 'btn-row sub-row' }, [again, first])
@@ -182,6 +187,7 @@ function rvShow(animate) {
   if (i < 0) {
     inf.type.textContent = '「次の球」を押すと、1球ずつ再生します'; inf.react.textContent = ''; inf.react.className = 'rv-react';
     inf.who.textContent = '全 ' + n + ' 球';
+    inf.match.textContent = rvMatchText(RV.list[0], rvPaOf(RV.list[0]));
     drawSilhouette(pl.svg, (RV.list[0] && rvPaOf(RV.list[0])) ? rvPaOf(RV.list[0]).side : 'R', true); drawField(pl.field);
     return;
   }
@@ -189,7 +195,8 @@ function rvShow(animate) {
   inf.type.textContent = rvTypeName(p.pitchType) + '　' + zoneLabel(p.row, p.col, side);
   inf.react.textContent = reactionText(p) + endMark(p, pa) + ' ' + marksText(p) + (p.sitEdited ? '　※状況を修正' : '') + (p.memo ? '　メモ：' + p.memo : '');
   inf.react.className = 'rv-react rr-' + p.result;
-  setKids(inf.who, ['第' + (pa ? pa.paNo : '?') + '打席 ' + (pa ? pa.batterName : '') + '（' + sideLabel(side) + '）　', pitchNo(p, pa), '　', rvBso(p.sit.balls, p.sit.strikes), '　' + (i + 1) + '/' + n + '球']);
+  inf.match.textContent = rvMatchText(p, pa);
+  setKids(inf.who, [pitchNo(p, pa), '　', rvBso(p.sit.balls, p.sit.strikes), '　' + (i + 1) + '/' + n + '球']);
   if (!pl.svg._parts || pl.svg._parts.side !== side) { drawSilhouette(pl.svg, side, true); }
   pl.fdWrap.className = 'fd-wrap ' + (fieldDest(p) ? (side === 'R' ? 'at-right' : 'at-left') : 'off');
   playMotion(pl.svg, p, { field: pl.field });
@@ -210,10 +217,10 @@ function buildPitchList(filter) {
     if (p.memo) t += '　メモ：' + p.memo;
     const ti = typeInfo(p.pitchType);
     rows.push(el('button', { type: 'button', class: 'list-row', 'data-idx': i, onclick: function () { RV.view = 'play'; RV.idx = i; drawReview(); } }, [
-      el('span', { class: 'dot', style: { background: ti.color }, text: ti.code }), el('span', { class: 'recent-text' }, ['#' + p.seq + '　第' + (pa ? pa.paNo : '?') + '打席 ', pitchNo(p, pa), '　', rvBso(p.sit.balls, p.sit.strikes), t])
+      el('span', { class: 'dot', style: { background: ti.color }, text: ti.code }), el('span', { class: 'recent-text' }, ['#' + p.seq + '　第' + (pa ? nthPaOf(pa, RV.pas) : '?') + '打席 ', pitchNo(p, pa), '　', rvBso(p.sit.balls, p.sit.strikes), t])
     ]));
     const maxSeq = RV.pitches.filter(function (x) { return x.paId === p.paId; }).reduce(function (m, x) { return Math.max(m, x.paSeq); }, 0);
-    if (pa && pa.endType === 'SKIPPED' && p.paSeq === maxSeq) rows.push(el('p', { class: 'skipped-note', text: '終わりの球の記録なし（第' + pa.paNo + '打席）' }));
+    if (pa && pa.endType === 'SKIPPED' && p.paSeq === maxSeq) rows.push(el('p', { class: 'skipped-note', text: '終わりの球の記録なし（第' + nthPaOf(pa, RV.pas) + '打席）' }));
   });
   return el('div', { class: 'card', id: 'rv-list' }, [el('h2', { text: '一覧（押すと、その球から再生します）' }), el('div', { class: 'recent-list' }, rows)]);
 }

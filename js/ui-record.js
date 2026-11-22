@@ -1,5 +1,5 @@
 'use strict';
-// ui-record.js（球録 v0.3.7）記録タブ。利用者が入れた文字は、すべて textContent で出す
+// ui-record.js（球録 v0.4）記録タブ。利用者が入れた文字は、すべて textContent で出す
 
 // 画面の部品を作る小さな関数（ほかのファイルからも使う）
 function el(tag, attrs, kids) {
@@ -38,10 +38,8 @@ const R = {
   isSaving: false,
   selectedPitchId: null,
   editing: null,             // 帯の修正：null | 'inning' | 'count' | 'outs'
-  form: null,                // null | 'pitcher' | 'batter'（IDLEのときの入力欄）
   emphasize: false,          // 打席を閉じた直後：アウトと走者を強調
   lastPitchType: null,
-  suggestions: { pitchers: [], batters: [] },
   banners: [],               // 記録タブの上に出す文
   notice: { text: '', error: false }
 };
@@ -81,8 +79,8 @@ async function recordInit() {
   try {
     R.types = await getPitchTypes();
     const lg = await listGames();
-    R.suggestions = collectNameSuggestions(lg.games);
-    R.suggestions.lastTypes = lg.games.length ? lg.games[0].pitchers[lg.games[0].pitchers.length - 1].pitchTypes : null;
+    const ro = await listRoster();                       // チーム名を、記録タブ・振り返りに出すため（v0.4）
+    PREP.teams = ro.teams; PREP.players = ro.players;
     R.banners = [];
     if (lg.unreadable > 0) R.banners.push(MSG.UNREADABLE(lg.unreadable));
     let lastId = null;
@@ -99,7 +97,7 @@ async function openGameById(gameId) {
   const data = await loadGame(gameId);
   if (!data || !isReadableGame(data.game)) { R.game = null; R.pas = []; R.pitches = []; R.state = 'NO_GAME'; return false; }
   R.game = data.game; R.pas = data.pas; R.pitches = data.pitches;
-  R.draft = null; R.editing = null; R.form = null; R.selectedPitchId = null; R.emphasize = false;
+  R.draft = null; R.editing = null; R.selectedPitchId = null; R.emphasize = false;
   if (R.game.liveSit.openPaId && !curPa()) { R.game.liveSit.openPaId = null; }
   R.state = R.game.liveSit.openPaId ? 'AWAIT_RESULT' : 'IDLE';
   const last = R.pitches[R.pitches.length - 1];
@@ -177,14 +175,14 @@ function buildStepNav(scr) {
 }
 // ②〜④の画面の上に出す、いまの状況の要約（押すと①へ）
 function buildSitSummary() {
-  const s = R.game.liveSit, t = sitText(s), pa = curPa(), p = curPitcher();
+  const s = R.game.liveSit, t = sitText(s), pa = curPa(), p = curPitcher(), tm = prepTeamsById();
   const runners = [[1, '一'], [2, '二'], [4, '三']].filter(function (d) { return (s.runners & d[0]) !== 0; }).map(function (d) { return d[1]; }).join('・');
   return el('div', { id: 'sit-summary', class: 'card sum-card' }, [
     el('p', { class: 'sum-line' }, [
       el('strong', { text: t.inning + '　' }), bsoGroup('B', 'b', s.balls, 3), bsoGroup('S', 's', s.strikes, 2), bsoGroup('O', 'o', s.outs, 2),
       el('span', { text: '　走者：' + (runners || 'なし') })
     ]),
-    el('p', { class: 'sum-line sub' }, [el('span', { text: '投手：' + p.name + '（' + (p.hand === 'R' ? '右' : '左') + '）　打者：' + (pa ? pa.batterName + '（' + (pa.side === 'R' ? '右' : '左') + '）' : '') + '　' + (pa ? pa.paNo + '打席目' : '') })]),
+    el('p', { class: 'sum-line sub' }, [el('span', { id: 'sum-matchup', text: '投手：' + withTeam(p.name, teamNameOf(p, tm)) + '（' + (p.hand === 'R' ? '右' : '左') + '）　打者：' + (pa ? withTeam(pa.batterName, teamNameOf(batterEntryOf(pa), tm)) + '（' + (pa.side === 'R' ? '右' : '左') + '）' : '') + '　' + (pa ? nthPaOf(pa, R.pas) + '打席目' : '') })]),
     R.state === 'AWAIT_RESULT' ? el('button', { type: 'button', class: 'btn small', id: 'to-sit-btn', text: '① 状況・打者を直す', onclick: function () { R.showSit = true; renderRecord(); } }) : null
   ]);
 }
@@ -213,17 +211,14 @@ function renderRecord() {
   kids.push(el('p', { id: 'awake-status', class: 'awake', hidden: true }));
   kids.push(el('p', { id: 'record-notice', class: 'notice' + (R.notice.error ? ' error' : ''), text: R.notice.text, hidden: !R.notice.text, role: 'status' }));
   if (!R.game) {
-    kids.push(buildStartForm());
+    kids.push(buildNoGame());
   } else {
     if (R.state !== 'AWAIT_RESULT') R.showSit = false;
     const scr = recordScreen();
     kids.push(buildStepNav(scr));
     if (scr === 1) {                                                   // ① 状況・投手・打者
+      kids.push(buildMatchupCard());
       kids.push(buildSituationBar());
-      kids.push(buildGameLine());
-      if (R.form === 'pitcher') kids.push(buildPitcherChangeForm());
-      if (R.form === 'batter') kids.push(buildBatterSwapForm());
-      kids.push(buildBatterBar());
       if (R.state === 'AWAIT_RESULT') kids.push(el('button', { type: 'button', class: 'btn primary wide', id: 'to-result-btn', text: '② 結果の入力へ', onclick: function () { R.showSit = false; R.editing = null; renderRecord(); } }));
     } else {
       kids.push(buildSitSummary());
@@ -241,7 +236,6 @@ function renderRecord() {
     if (scr <= 2) kids.push(buildRecentList());
   }
   panel.appendChild(el('div', { class: 'stack' }, kids));
-  fillNameSuggestions();
   if (typeof awakeShow === 'function') awakeShow();
   if (R.isSaving) setBusy(true);
 }
@@ -256,113 +250,13 @@ function typeCheckboxes(prefix, selected) {
     ]);
   });
 }
-function handRadios(name, value, label) {
-  return el('span', { class: 'radios' }, [
-    el('label', { class: 'rad' }, [el('input', { type: 'radio', name: name, value: 'R', checked: value === 'R' }), el('span', { text: label[0] })]),
-    el('label', { class: 'rad' }, [el('input', { type: 'radio', name: name, value: 'L', checked: value === 'L' }), el('span', { text: label[1] })])
-  ]);
-}
-function previousStartTypes() {
-  const last = R.suggestions && R.suggestions.lastTypes;
-  return (last && last.length) ? last : DEFAULT_START_TYPES;
-}
-function buildStartForm() {
-  const today = dayStr(new Date());
-  const rows = [];
-  for (let i = 1; i <= BATTER_MAX; i++) {
-    rows.push(el('div', { class: 'row-form' }, [
-      el('input', { type: 'text', id: 'in-batter-' + i, list: 'dl-batter-names', maxlength: NAME_MAX, placeholder: '打者' + i + (i === 1 ? '（必須）' : '（なくてもよい）'), autocomplete: 'off', 'aria-label': '打者' + i + 'の名前' }),
-      handRadios('batterSide' + i, 'R', ['右打席', '左打席'])
-    ]));
-  }
-  const form = el('div', { class: 'card', id: 'start-form' }, [
-    el('h2', { text: '試合を始める' }),
-    el('label', { class: 'field' }, [el('span', { text: '日付' }), el('input', { type: 'date', id: 'in-date', value: today })]),
-    el('label', { class: 'field' }, [el('span', { text: '投手の名前' }), el('input', { type: 'text', id: 'in-pitcher', list: 'dl-pitcher-names', maxlength: NAME_MAX, placeholder: '1〜' + NAME_MAX + '字', autocomplete: 'off' })]),
-    el('div', { class: 'field' }, [el('span', { text: '投手の右投・左投' }), handRadios('pitcherHand', 'R', ['右投', '左投'])]),
-    el('div', { class: 'field' }, [el('span', { text: '使う球種（1つ以上）' }), el('div', { class: 'chips', id: 'in-types' }, typeCheckboxes('st', previousStartTypes()))]),
-    el('div', { class: 'field' }, [el('span', { text: '追う打者（1〜' + BATTER_MAX + '人）' }), el('div', null, rows)]),
-    el('datalist', { id: 'dl-pitcher-names' }),
-    el('datalist', { id: 'dl-batter-names' }),
-    el('button', { class: 'btn primary', id: 'start-btn', type: 'button', text: '試合を始める', onclick: startGame })
-  ]);
-  // 候補から選んだとき、前の左右を最初から選ぶ
-  form.addEventListener('change', function (ev) {
-    const t = ev.target;
-    if (!t || !t.id) return;
-    if (t.id === 'in-pitcher') {
-      const f = R.suggestions.pitchers.find(function (p) { return p.name === t.value; });
-      if (f) { const r = document.querySelector('input[name="pitcherHand"][value="' + f.hand + '"]'); if (r) r.checked = true; }
-    } else if (t.id.indexOf('in-batter-') === 0) {
-      const n = t.id.slice('in-batter-'.length);
-      const f = R.suggestions.batters.find(function (b) { return b.name === t.value; });
-      if (f) { const r = document.querySelector('input[name="batterSide' + n + '"][value="' + f.side + '"]'); if (r) r.checked = true; }
-    }
-  });
-  return form;
-}
 // 過去の試合から名前の候補を作り、入力欄に付ける（5.2）。option は createElement と .value で作る
-function fillNameSuggestions() {
-  [['dl-pitcher-names', R.suggestions.pitchers], ['dl-batter-names', R.suggestions.batters]].forEach(function (pair) {
-    const dl = document.getElementById(pair[0]);
-    if (!dl) return;
-    dl.textContent = '';
-    pair[1].forEach(function (s) { const o = document.createElement('option'); o.value = s.name; dl.appendChild(o); });
-  });
-}
 function readChecked(container) {
   const out = [];
   container.querySelectorAll('input[type="checkbox"]').forEach(function (c) { if (c.checked) out.push(c.getAttribute('data-code')); });
   return out;
 }
-function radioValue(name) {
-  const r = document.querySelector('input[name="' + name + '"]:checked');
-  return r ? r.value : 'R';
-}
-async function startGame() {
-  const date = document.getElementById('in-date').value || dayStr(new Date());
-  const pName = document.getElementById('in-pitcher').value.trim();
-  if (pName.length < 1 || pName.length > NAME_MAX) { showNotice('投手の名前を1〜' + NAME_MAX + '字で入れてください', true); return; }
-  const types = readChecked(document.getElementById('in-types'));
-  if (types.length < 1) { showNotice('使う球種を1つ以上選んでください', true); return; }
-  const batters = [];
-  for (let i = 1; i <= BATTER_MAX; i++) {
-    const nm = document.getElementById('in-batter-' + i).value.trim();
-    if (nm === '') continue;
-    if (nm.length > NAME_MAX) { showNotice('打者の名前は' + NAME_MAX + '字までです', true); return; }
-    batters.push({ id: 'b' + (batters.length + 1), name: nm, side: radioValue('batterSide' + i) });
-  }
-  if (batters.length < 1) { showNotice('追う打者を1人以上入れてください', true); return; }
-  if (new Set(batters.map(function (b) { return b.name; })).size !== batters.length) { showNotice('同じ名前の打者がいます。名前を分けてください', true); return; }
-  const game = {
-    id: newId('g', Date.now(), Math.random()), date: date,
-    pitchers: [{ name: pName, hand: radioValue('pitcherHand'), pitchTypes: types }],
-    batters: batters,
-    liveSit: { inning: 1, half: 'T', outs: 0, runners: 0, balls: 0, strikes: 0, openPaId: null, edited: false },
-    batterSeq: batters.length, createdAt: Date.now(), note: ''
-  };
-  const ok = await runSaving(function () { return saveGameTx(game); });
-  if (!ok) return;
-  R.game = game; R.pas = []; R.pitches = []; R.state = 'IDLE'; R.draft = null; R.lastPitchType = types[0];
-  try { localStorage.setItem(LS_LAST_GAME, game.id); } catch (e) { /* 何もしない */ }
-  showNotice('', false);
-  renderRecord();
-  if (typeof awakeRefresh === 'function') awakeRefresh();
-}
 // 試合を閉じて、別の試合を始める画面に戻る（記録は残る）
-function leaveGame() {
-  if (R.isSaving) return;
-  R.game = null; R.pas = []; R.pitches = []; R.state = 'NO_GAME'; R.draft = null; R.form = null;
-  try { localStorage.removeItem(LS_LAST_GAME); } catch (e) { /* 何もしない */ }
-  recordRefreshSuggestions().then(function () { renderRecord(); if (typeof awakeRefresh === 'function') awakeRefresh(); });
-}
-async function recordRefreshSuggestions() {
-  try {
-    const lg = await listGames();
-    R.suggestions = collectNameSuggestions(lg.games);
-    R.suggestions.lastTypes = lg.games.length ? lg.games[0].pitchers[lg.games[0].pitchers.length - 1].pitchTypes : null;
-  } catch (e) { /* 候補が作れなくても続ける */ }
-}
 
 // ---- 状況の帯（5.6）----
 function canEditSit() { return R.state === 'IDLE' || R.state === 'AWAIT_RESULT'; }
@@ -431,102 +325,54 @@ async function editSituation(field, value) {
 }
 
 // ---- 試合の1行・投手交代・打者の入れ替え（5.2）----
-function buildGameLine() {
-  const p = curPitcher();
-  const idle = R.state === 'IDLE';
-  return el('div', { class: 'card gameline' }, [
-    el('p', { class: 'gl-main' }, [
-      el('span', { text: R.game.date + '　投手：' + p.name + '（' + (p.hand === 'R' ? '右' : '左') + '）' }),
-      el('strong', { id: 'pitch-total', text: '　この試合：' + R.pitches.length + '球' })
-    ]),
-    el('div', { class: 'btn-row' }, [
-      el('button', { type: 'button', class: 'btn small', text: '投手交代', disabled: !idle, onclick: function () { R.form = (R.form === 'pitcher') ? null : 'pitcher'; renderRecord(); } }),
-      el('button', { type: 'button', class: 'btn small', text: '打者の入れ替え', disabled: !idle, onclick: function () { R.form = (R.form === 'batter') ? null : 'batter'; renderRecord(); } }),
-      el('button', { type: 'button', class: 'btn small', id: 'leave-game-btn', text: '別の試合を始める', disabled: R.state !== 'IDLE' && R.state !== 'AWAIT_RESULT', onclick: leaveGame })
-    ])
-  ]);
-}
-function buildPitcherChangeForm() {
-  const cur = curPitcher();
-  return el('div', { class: 'card', id: 'pitcher-form' }, [
-    el('h2', { text: '投手交代' }),
-    el('label', { class: 'field' }, [el('span', { text: '新しい投手の名前' }), el('input', { type: 'text', id: 'pc-name', list: 'dl-pitcher-names', maxlength: NAME_MAX, autocomplete: 'off' })]),
-    el('div', { class: 'field' }, [el('span', { text: '右投・左投' }), handRadios('pcHand', 'R', ['右投', '左投'])]),
-    el('div', { class: 'field' }, [el('span', { text: '使う球種' }), el('div', { class: 'chips', id: 'pc-types' }, typeCheckboxes('pc', cur.pitchTypes))]),
-    el('datalist', { id: 'dl-pitcher-names' }),
-    el('div', { class: 'btn-row' }, [
-      el('button', { type: 'button', class: 'btn primary', text: '交代する', onclick: applyPitcherChange }),
-      el('button', { type: 'button', class: 'btn', text: 'やめる', onclick: function () { R.form = null; renderRecord(); } })
-    ])
-  ]);
-}
-async function applyPitcherChange() {
-  const name = document.getElementById('pc-name').value.trim();
-  const types = readChecked(document.getElementById('pc-types'));
-  if (name.length < 1 || name.length > NAME_MAX) { showNotice('投手の名前を1〜' + NAME_MAX + '字で入れてください', true); return; }
-  if (types.length < 1) { showNotice('使う球種を1つ以上選んでください', true); return; }
-  const g = JSON.parse(JSON.stringify(R.game));
-  g.pitchers.push({ name: name, hand: radioValue('pcHand'), pitchTypes: types });
-  const ok = await runSaving(function () { return saveGameTx(g); });
-  if (!ok) return;
-  R.game = g; R.form = null; showNotice('', false); renderRecord();
-}
-function buildBatterSwapForm() {
-  const sel = el('select', { id: 'bs-which', 'aria-label': '入れ替える打者' }, R.game.batters.map(function (b) { return el('option', { value: b.id, text: b.name }); }));
-  return el('div', { class: 'card', id: 'batter-form' }, [
-    el('h2', { text: '打者の入れ替え' }),
-    el('label', { class: 'field' }, [el('span', { text: '入れ替える打者' }), sel]),
-    el('label', { class: 'field' }, [el('span', { text: '新しい打者の名前' }), el('input', { type: 'text', id: 'bs-name', list: 'dl-batter-names', maxlength: NAME_MAX, autocomplete: 'off' })]),
-    el('div', { class: 'field' }, [el('span', { text: '右打席・左打席' }), handRadios('bsSide', 'R', ['右打席', '左打席'])]),
-    el('datalist', { id: 'dl-batter-names' }),
-    el('div', { class: 'btn-row' }, [
-      el('button', { type: 'button', class: 'btn primary', text: '入れ替える', onclick: applyBatterSwap }),
-      el('button', { type: 'button', class: 'btn', text: 'やめる', onclick: function () { R.form = null; renderRecord(); } })
-    ])
-  ]);
-}
-async function applyBatterSwap() {
-  const which = document.getElementById('bs-which').value;
-  const name = document.getElementById('bs-name').value.trim();
-  if (name.length < 1 || name.length > NAME_MAX) { showNotice('新しい打者の名前を1〜' + NAME_MAX + '字で入れてください', true); return; }
-  if (R.game.batters.some(function (b) { return b.id !== which && b.name === name; })) { showNotice('同じ名前の打者がいます', true); return; }
-  const g = JSON.parse(JSON.stringify(R.game));
-  g.batterSeq += 1;                                              // 前のIDは使い回さない
-  const idx = g.batters.findIndex(function (b) { return b.id === which; });
-  if (idx < 0) return;
-  g.batters[idx] = { id: 'b' + g.batterSeq, name: name, side: radioValue('bsSide') };
-  const ok = await runSaving(function () { return saveGameTx(g); });
-  if (!ok) return;
-  R.game = g; R.form = null; showNotice('', false); renderRecord();
-}
 
-// ---- 打者・結果・ゾーン ----
-function buildBatterBar() {
-  const idle = R.state === 'IDLE';
-  const pa = curPa();
-  const kids = R.game.batters.map(function (b) {
-    const active = pa && pa.batterId === b.id;
-    const n = R.pas.filter(function (a) { return a.batterId === b.id; }).length;                  // この打者の、これまでの打席数
-    return el('button', { type: 'button', class: 'btn batter' + (active ? ' on' : ''), 'data-batter': b.id, disabled: !idle, 'aria-pressed': active ? 'true' : 'false',
-      onclick: function () { startPa(b.id); } }, [b.name + '（' + (b.side === 'R' ? '右' : '左') + '）', idle ? el('span', { class: 'batter-next', text: '押すと ' + (n + 1) + '打席目' }) : null]);
-  });
-  return el('div', { id: 'batter-bar', class: 'card' }, [el('h2', { text: '打者' }),
-    el('p', { class: 'sub tiny', text: idle ? '打席が終わったら、次の打者を押します。同じ打者をもう一度押すと、その打者の次の打席になります' : '打席の途中です。終わると、打者のボタンがまた押せます' }),
-    el('div', { class: 'btn-row wrap' }, kids)]);
+// ---- 対戦の表示と、次の打席（5.11・5.12。v0.4：試合・投手・打者を決めるのは準備タブ）----
+function batterEntryOf(pa) { return pa ? (R.game.batters.find(function (b) { return b.id === pa.batterId; }) || null) : null; }
+// いまの対戦の打者：打席の途中ならその打席の打者、なければ最後の打席の打者、打席がまだなければ試合の最後の打者
+function curBatterEntry() {
+  const pa = curPa() || (R.pas.length ? R.pas[R.pas.length - 1] : null);
+  return batterEntryOf(pa) || R.game.batters[R.game.batters.length - 1] || null;
 }
-async function startPa(batterId) {
+function buildNoGame() {
+  return el('div', { class: 'card', id: 'no-game' }, [
+    el('h2', { text: '対戦が決まっていません' }),
+    el('p', { class: 'sub', text: '「準備」タブで、投手・打者・日付などを設定して、［記録へ進む］を押してください。' }),
+    el('button', { type: 'button', class: 'btn primary wide', id: 'go-prep-btn', text: '準備タブへ', onclick: function () { switchTab('prep'); } })
+  ]);
+}
+// 投手・打者・何打席目の表示。打席が終わっているとき（IDLE）は、［次の打席を始める］と［対戦を変える（準備へ）］
+function buildMatchupCard() {
+  const p = curPitcher(), b = curBatterEntry(), pa = curPa(), tm = prepTeamsById();
+  const idle = R.state === 'IDLE';
+  const nth = pa ? nthPaOf(pa, R.pas) : (b ? nextNthFor(b.id, R.pas) : 1);
+  const lines = [
+    el('p', { class: 'gl-main' }, [el('span', { text: R.game.date + '　' }), el('strong', { id: 'pitch-total', text: 'この試合：' + R.pitches.length + '球' })]),
+    el('p', { class: 'gl-main', id: 'mu-pitcher', text: '投手：' + withTeam(p.name, teamNameOf(p, tm)) + '（' + (p.hand === 'R' ? '右投' : '左投') + '）' }),
+    el('p', { class: 'gl-main', id: 'mu-batter', text: '打者：' + (b ? withTeam(b.name, teamNameOf(b, tm)) : '') + '　' + (pa ? nth + '打席目（記録中）' : '次は ' + nth + '打席目') })
+  ];
+  const btns = [];
+  if (idle && b) btns.push(el('button', { type: 'button', class: 'btn primary', id: 'next-pa-btn', text: '次の打席を始める（' + nth + '打席目）', onclick: startNextPa }));
+  if (idle) btns.push(el('button', { type: 'button', class: 'btn', id: 'to-prep-btn', text: '対戦を変える（準備へ）', onclick: function () { switchTab('prep'); } }));
+  return el('div', { class: 'card gameline', id: 'matchup-card' }, lines.concat(btns.length ? [el('div', { class: 'btn-row wrap' }, btns)] : []));
+}
+// 同じ打者の、次の打席を始める（番号は、前の記録から自動。左右は、前の打席のまま）
+async function startNextPa() {
   if (R.isSaving || R.state !== 'IDLE') return;
   if (typeof awakeTouch === 'function') awakeTouch();
-  const b = R.game.batters.find(function (x) { return x.id === batterId; });
+  const b = curBatterEntry();
   if (!b) return;
+  const lastOfBatter = R.pas.filter(function (a) { return a.batterId === b.id; }).pop();
   const paNo = R.pas.reduce(function (m, a) { return Math.max(m, a.paNo); }, 0) + 1;
-  const pa = { id: newId('a', Date.now(), Math.random()), gameId: R.game.id, paNo: paNo, batterId: b.id, batterName: b.name, side: b.side, endType: null, outcome: null, startedAt: Date.now() };
+  const pa = { id: newId('a', Date.now(), Math.random()), gameId: R.game.id, paNo: paNo, batterId: b.id, batterName: b.name, side: lastOfBatter ? lastOfBatter.side : b.side,
+    endType: null, outcome: null, startedAt: Date.now(), batterPaNo: nextNthFor(b.id, R.pas) };
   const nl = Object.assign({}, R.game.liveSit, { balls: 0, strikes: 0, openPaId: pa.id });
   const ok = await runSaving(function () { return startPaTx(pa, nl); });
   if (!ok) return;
   R.pas.push(pa); R.game.liveSit = nl; R.state = 'AWAIT_RESULT'; R.draft = null; R.emphasize = false; R.selectedPitchId = null;
   renderRecord();
 }
+
+// ---- 打者・結果・ゾーン ----
 function resultRows() {
   const live = R.game ? R.game.liveSit : null;
   const b = live ? live.balls : 0;

@@ -1,10 +1,11 @@
 'use strict';
-// kyr-core.js（サンプル。仕様書 v0.3.7 の10章。この通りに実装すること）
-const KYR_CORE_VERSION = '0.3.7';
+// kyr-core.js（サンプル。仕様書 v0.4 の10章。この通りに実装すること）
+const KYR_CORE_VERSION = '0.4';
 const DAY_START_HOUR = 5;            // 1日の区切り（午前5時）。4-9
 const MIN_SAMPLE_REFERENCE = 5;      // 「参考程度」と添える球数のしきい値
 const NAME_SUGGEST_MAX = 30;         // 名前の候補の最大件数（投手・打者それぞれ。5.2）
 const KEEP_AWAKE_IDLE_MIN = 30;      // 画面を点けたままにする、操作なしの限度（分。5.9）
+const PA_NO_MAX = 30;                // 「何打席目」に入れられる数の上限（5.12）
 
 // ---- 結果・コード（内部の名前。画面の表示名とは分ける。4-4）----
 const RESULT = { TAKEN: 'TAKEN', MISS: 'MISS', FOUL: 'FOUL', HBP: 'HBP', INPLAY: 'INPLAY' };
@@ -165,6 +166,47 @@ function collectNameSuggestions(games) {
   return out;
 }
 
+// ---- 何打席目・チーム・対戦（5.12。v0.4）----
+// 打者の「何打席目」：pa.batterPaNo（利用者が準備タブで決めた数）があればそれ。なければ、同じ打者（batterId）の打席を paNo の順に数えた番号
+function nthPaOf(pa, pas) {
+  if (pa && Number.isInteger(pa.batterPaNo) && pa.batterPaNo >= 1) return pa.batterPaNo;
+  let n = 0;
+  for (const a of pas) if (a.batterId === pa.batterId && a.paNo <= pa.paNo) n += 1;
+  return Math.max(1, n);
+}
+// 次の打席の番号：同じ打者の打席の「何打席目」の最大値＋1（その打者の打席がなければ1）。PA_NO_MAX を超えない
+function nextNthFor(batterId, pas) {
+  let m = 0;
+  for (const a of pas) if (a.batterId === batterId) m = Math.max(m, nthPaOf(a, pas));
+  return Math.min(m + 1, PA_NO_MAX);
+}
+// チーム名：いまの登録（teamsById[teamId].name）→ 記録に残した名前（teamName）→ 空。登録で名前を直すと、あとから見る表示も新しい名前になる
+function teamNameOf(entry, teamsById) {
+  if (!entry) return '';
+  if (entry.teamId && teamsById && teamsById[entry.teamId]) return teamsById[entry.teamId].name;
+  return (typeof entry.teamName === 'string') ? entry.teamName : '';
+}
+function withTeam(name, team) { return team ? name + '（' + team + '）' : name; }
+// 球の投手 {name, hand} が、試合の投手の記録（game.pitchers）のどれか。あとの投手を先に探す。名前と左右が合うもの→名前だけ合うもの→なし（null）
+function pitcherEntryOf(game, pitcher) {
+  const list = (game && game.pitchers) ? game.pitchers : [];
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].name === pitcher.name && list[i].hand === pitcher.hand) return list[i];
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].name === pitcher.name) return list[i];
+  return null;
+}
+// 登録した選手 player の打者が、試合（game.batters）にすでにいるか。登録の番号が同じ→（番号のない古い打者で）名前が同じ→ null
+function findGameBatter(game, player) {
+  for (const b of game.batters) if (b.playerId && b.playerId === player.id) return b;
+  for (const b of game.batters) if (!b.playerId && b.name === player.name) return b;
+  return null;
+}
+// 登録した投手 player を、試合の投手の記録に足す必要があるか（いまの投手と、同じ選手・左右・球種・チームなら、足さない）
+function pitcherNeedsEntry(game, player) {
+  const last = game.pitchers[game.pitchers.length - 1];
+  if (!last) return true;
+  return !(last.playerId === player.id && last.hand === player.throwHand && (last.pitchTypes || []).join(',') === (player.pitchTypes || []).join(',') && (last.teamId || null) === (player.teamId || null));
+}
+
 // ---- 画面を点けたままにする条件（5.9）----
 // s: { enabled, tab('record' など), hasGame, visible, idleMs（最後の操作からの経過ミリ秒） }
 function keepAwakeWanted(s) {
@@ -174,5 +216,6 @@ function keepAwakeWanted(s) {
 if (typeof module !== 'undefined') {
   module.exports = { isStrikeZone, takenCallFromZone, hBand, zoneLabel, pullOppo, foulDirAuto,
     applyPitchToCount, outsAddedByPaEnd, advanceSituation, newId, dayStr, needsReferenceNote,
-    collectNameSuggestions, keepAwakeWanted, RESULT };
+    collectNameSuggestions, keepAwakeWanted, RESULT,
+    nthPaOf, nextNthFor, teamNameOf, withTeam, pitcherEntryOf, findGameBatter, pitcherNeedsEntry, PA_NO_MAX };
 }

@@ -1,5 +1,5 @@
 'use strict';
-// ui-settings.js（球録 v0.3.7）設定タブ。確認の画面（kyrDialog）もここ
+// ui-settings.js（球録 v0.4）設定タブ。確認の画面（kyrDialog）もここ
 
 // 確認・案内の画面。buttons: [{label, value, primary}]。押したボタンの value で解決する。link: {href, name}（保存のリンク）
 function kyrDialog(opts) {
@@ -200,12 +200,11 @@ async function onDeleteGame(g) {
     if (R.game && R.game.id === g.id) { leaveGameSilently(); }
     setSettingsMsg('削除しました', false);
   } catch (e) { setSettingsMsg(MSG.SAVE_FAIL(e.message || '不明'), true); }
-  await recordRefreshSuggestions();
   renderRecord();
   await renderSettings();
 }
 function leaveGameSilently() {
-  R.game = null; R.pas = []; R.pitches = []; R.state = 'NO_GAME'; R.draft = null; R.form = null;
+  R.game = null; R.pas = []; R.pitches = []; R.state = 'NO_GAME'; R.draft = null;
   try { localStorage.removeItem(LS_LAST_GAME); } catch (e) { /* 何もしない */ }
 }
 

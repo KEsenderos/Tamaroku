@@ -1,10 +1,10 @@
 'use strict';
-// constants.js（球録 v0.3.7・段階3）定数。core.js の定数（DAY_START_HOUR など）はここに重ねて書かない
-const APP_VERSION = '0.3.7';
-const APP_STAGE = 3;                  // 1=記録・設定 / 2=振り返り / 3=シルエット（6.4）
-const SCHEMA_VERSION = 1;             // 保存の形の版
+// constants.js（球録 v0.4・段階4）定数。core.js の定数（DAY_START_HOUR など）はここに重ねて書かない
+const APP_VERSION = '0.4';
+const APP_STAGE = 4;                  // 1=記録・設定 / 2=振り返り / 3=シルエット / 4=準備タブ（6.4）
+const SCHEMA_VERSION = 2;             // 保存の形の版
 const DB_NAME = 'kyr-db';
-const DB_VERSION = 1;                 // DBの版（保存の形の版とは別）
+const DB_VERSION = 2;                 // DBの版（保存の形の版とは別）
 const LS_LAST_TAB = 'kyr_lastTab';
 const LS_THEME = 'kyr_theme';
 const LS_LAST_GAME = 'kyr_lastGameId';
@@ -18,7 +18,10 @@ const MEMO_MAX = 100;
 const PITCHTYPE_NAME_MAX = 10;
 const PITCHTYPE_LIST_MAX = 15;
 const CUSTOM_PITCHTYPE_MAX = 6;
-const BATTER_MAX = 3;
+const TEAM_MAX = 50;                  // 登録できるチームの数（v0.4）
+const PLAYER_MAX = 500;               // 登録できる選手の数（v0.4）
+const GAME_BATTER_MAX = 30;           // 1試合に出せる打者の数（v0.4。取り込みの検査と同じ30）
+const PREP_GAME_LIST_MAX = 20;        // 準備タブの「試合」の選択肢に出す試合の数（新しい順）
 const IMPORT_MAX_BYTES = 50 * 1024 * 1024;
 const IMPORT_MAX_GAMES = 1000;
 const IMPORT_MAX_PAS = 20000;
