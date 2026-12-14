@@ -253,7 +253,7 @@ async function prepGo() {
   const ok = await prepSaving(function () { return startMatchupTx(game, pa); });
   if (!ok) return;
   R.game = game; R.pas = pas.concat([pa]); R.pitches = pitches;
-  R.state = 'AWAIT_RESULT'; R.draft = null; R.editing = null; R.emphasize = false; R.selectedPitchId = null; R.showSit = false;
+  R.state = 'AWAIT_ZONE'; R.draft = null; R.editing = null; R.emphasize = false; R.selectedPitchId = null; R.sitOpen = false;
   const last = pitches[pitches.length - 1];
   R.lastPitchType = last ? last.pitchType : pitcher.pitchTypes[0];
   try { localStorage.setItem(LS_LAST_GAME, game.id); } catch (e) { /* 何もしない */ }

@@ -1,6 +1,6 @@
 'use strict';
-// constants.js（球録 v0.4・段階4）定数。core.js の定数（DAY_START_HOUR など）はここに重ねて書かない
-const APP_VERSION = '0.4';
+// constants.js（球録 v0.5・段階4）定数。core.js の定数（DAY_START_HOUR など）はここに重ねて書かない
+const APP_VERSION = '0.5';
 const APP_STAGE = 4;                  // 1=記録・設定 / 2=振り返り / 3=シルエット / 4=準備タブ（6.4）
 const SCHEMA_VERSION = 2;             // 保存の形の版
 const DB_NAME = 'kyr-db';

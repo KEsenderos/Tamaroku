@@ -1,21 +1,21 @@
-/* 球録 v0.1.3 見た目。色は変数（7.3）。文字と背景のコントラストは4.5以上 */
+/* 球録 v0.5 見た目。色は変数（7.3）。文字と背景のコントラストは4.5以上 */
 :root {
   --kyr-bg: #F4F6FA; --kyr-surface: #FFFFFF; --kyr-text: #111827; --kyr-sub: #4B5563; --kyr-line: #94A3B8;
   --kyr-accent: #1D4ED8; --kyr-accent-text: #1D4ED8; --kyr-zone-in: #DBEAFE; --kyr-zone-out: #E8EDF4; --kyr-selected: #BFDBFE;
-  --kyr-taken: #475569; --kyr-miss: #B91C1C; --kyr-foul: #92400E; --kyr-hbp: #7E22CE; --kyr-inplay: #047857;
+  --kyr-taken: #475569; --kyr-look: #1D5F96; --kyr-miss: #B91C1C; --kyr-foul: #92400E; --kyr-hbp: #7E22CE; --kyr-inplay: #047857;
   --kyr-undo: #9A3412; --kyr-flash: #FEF08A; --kyr-update: #0F766E; --kyr-danger: #B91C1C; --kyr-warn-bg: #FEF3C7; --kyr-err-bg: #FEE2E2;
 }
 :root[data-theme="dark"] {
   --kyr-bg: #0B1220; --kyr-surface: #131C2F; --kyr-text: #E6EDF7; --kyr-sub: #A9B7CC; --kyr-line: #475569;
   --kyr-accent: #2563EB; --kyr-accent-text: #8DB8FF; --kyr-zone-in: #1E3A5F; --kyr-zone-out: #182338; --kyr-selected: #2F5C9E;
-  --kyr-taken: #64748B; --kyr-miss: #DC2626; --kyr-foul: #B45309; --kyr-hbp: #9333EA; --kyr-inplay: #047857;
+  --kyr-taken: #64748B; --kyr-look: #2F6FB0; --kyr-miss: #DC2626; --kyr-foul: #B45309; --kyr-hbp: #9333EA; --kyr-inplay: #047857;
   --kyr-undo: #C2410C; --kyr-flash: #713F12; --kyr-update: #0F766E; --kyr-danger: #DC2626; --kyr-warn-bg: #422006; --kyr-err-bg: #450A0A;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --kyr-bg: #0B1220; --kyr-surface: #131C2F; --kyr-text: #E6EDF7; --kyr-sub: #A9B7CC; --kyr-line: #475569;
     --kyr-accent: #2563EB; --kyr-accent-text: #8DB8FF; --kyr-zone-in: #1E3A5F; --kyr-zone-out: #182338; --kyr-selected: #2F5C9E;
-    --kyr-taken: #64748B; --kyr-miss: #DC2626; --kyr-foul: #B45309; --kyr-hbp: #9333EA; --kyr-inplay: #047857;
+    --kyr-taken: #64748B; --kyr-look: #2F6FB0; --kyr-miss: #DC2626; --kyr-foul: #B45309; --kyr-hbp: #9333EA; --kyr-inplay: #047857;
     --kyr-undo: #C2410C; --kyr-flash: #713F12; --kyr-update: #0F766E; --kyr-danger: #DC2626; --kyr-warn-bg: #422006; --kyr-err-bg: #450A0A;
   }
 }
@@ -244,3 +244,66 @@ button:disabled { opacity: .45; cursor: default; }
 .team-row input[type="text"] { flex: 1 1 120px; }
 .py-row .recent-text { line-height: 1.4; }
 #matchup-card .gl-main { margin: 2px 0; }
+
+/* ---- v0.5 記録タブ：1画面で、① コース → ② 球種 → ③ 結果。次に押す場所を光らせる ---- */
+.awake { font-size: 12px; line-height: 1.3; }
+.sum-card { gap: 4px; padding: 6px 8px; }
+.sit-compact { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; width: 100%; min-height: 44px; padding: 4px 8px; border: 1px solid var(--kyr-line); border-radius: 10px; background: var(--kyr-surface); text-align: left; font-size: 16px; }
+.sit-compact .bso-g { margin-right: 0; }
+.sit-compact .bso-dot { width: 13px; height: 13px; }
+.sc-run { font-size: 14px; color: var(--kyr-sub); }
+.sc-fix { margin-left: auto; font-size: 13px; color: var(--kyr-accent-text); font-weight: 700; }
+.sum-card .sum-line.sub { margin: 0; font-size: 14px; }
+.slip { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; }
+.slip-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.slip-cell { display: flex; flex-direction: column; justify-content: center; min-height: 46px; padding: 2px 8px; border: 2px solid var(--kyr-line); border-radius: 8px; min-width: 0; }
+.slip-cell.done { background: var(--kyr-selected); border-color: var(--kyr-accent); }
+.slip-cell.next { background: var(--kyr-flash); border-color: var(--kyr-accent-text); }
+.slip-l { font-size: 12px; color: var(--kyr-sub); line-height: 1.2; }
+.slip-v { font-size: 15px; font-weight: 700; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slip-hint { margin: 0; font-size: 14px; font-weight: 700; color: var(--kyr-accent-text); }
+.sec { padding: 6px 8px; }
+.sec.next { outline: 3px solid var(--kyr-accent-text); outline-offset: 0; }
+.sec-t { margin: 0 0 4px; font-size: 14px; font-weight: 700; }
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; margin-bottom: 4px; }
+.sec-head .sec-t { margin: 0; }
+.zone-cap { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin: 0 0 3px; }
+.zone-cap.left { flex-direction: row-reverse; }
+.zone-cap .sec-t { margin: 0; }
+.zone-in-note { font-size: 13px; color: var(--kyr-sub); white-space: nowrap; }
+.judge { min-height: 44px; padding: 4px 8px; font-size: 13px; }
+.res-row { gap: 6px; margin-bottom: 6px; }
+.res-row:last-child { margin-bottom: 0; }
+.btn.res { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 0; padding: 4px 2px; font-size: 14px; line-height: 1.15; }
+.rl-sub { font-size: 12px; font-weight: 600; }
+.res-LOOK { background: var(--kyr-look); border-color: var(--kyr-look); }
+.btn.ptype.on { outline: 3px solid var(--kyr-accent-text); }
+
+/* v0.5 縦をつめる（1画面に収めるため） */
+#awake-status { position: fixed; top: calc(env(safe-area-inset-top) + 14px); right: 12px; z-index: 6; max-width: 62%; margin: 0; text-align: right; font-size: 12px; line-height: 1.25; }
+#panel-record > .stack { gap: 6px; }
+#top-band { padding-top: calc(4px + env(safe-area-inset-top)); padding-bottom: 4px; }
+.sit-compact { min-height: 44px; flex-wrap: nowrap; gap: 6px; padding: 4px 8px; font-size: 15px; }
+.sit-compact .bso-g { gap: 2px; }
+.sc-run { font-size: 13px; white-space: nowrap; }
+.sc-fix { font-size: 14px; }
+.sum-card { padding: 4px 6px; }
+.slip { padding: 4px 6px; }
+.slip-cell { min-height: 40px; padding: 1px 8px; }
+.slip-v { font-size: 14px; }
+.sec { scroll-margin-top: 96px; scroll-margin-bottom: 100px; }
+.zone-row .cell { aspect-ratio: auto; height: 36px; }
+.zone-row .zone { gap: 2px; }
+.zone-batter { flex-basis: 24%; width: 24%; }
+.zone-cap .sec-t { font-size: 13px; }
+.sec-head { min-height: 44px; margin-bottom: 2px; }
+.sec { padding: 4px 6px; }
+.btn.ptype { min-height: 44px; padding: 4px 8px; font-size: 14px; }
+
+/* 球種のボタン：名前だけ。上の色の線が、球種の色（4つまでは1行） */
+.type-row { gap: 6px; }
+.btn.ptype { flex: 1 1 calc(25% - 6px); min-width: 0; padding: 2px 3px; font-size: 13px; line-height: 1.15; border-top: 5px solid var(--kyr-line); text-align: center; }
+.pt-name { display: block; }
+
+.slip-cell { min-height: 48px; }
+.slip-v { font-size: 13px; line-height: 1.2; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

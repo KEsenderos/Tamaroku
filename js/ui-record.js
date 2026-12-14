@@ -1,5 +1,5 @@
 'use strict';
-// ui-record.js（球録 v0.4）記録タブ。利用者が入れた文字は、すべて textContent で出す
+// ui-record.js（球録 v0.5）記録タブ。利用者が入れた文字は、すべて textContent で出す
 
 // 画面の部品を作る小さな関数（ほかのファイルからも使う）
 function el(tag, attrs, kids) {
@@ -38,6 +38,7 @@ const R = {
   isSaving: false,
   selectedPitchId: null,
   editing: null,             // 帯の修正：null | 'inning' | 'count' | 'outs'
+  sitOpen: false,            // 入力画面で、状況の帯（回・カウント・アウト・走者）を開いているか（v0.5）
   emphasize: false,          // 打席を閉じた直後：アウトと走者を強調
   lastPitchType: null,
   banners: [],               // 記録タブの上に出す文
@@ -99,7 +100,7 @@ async function openGameById(gameId) {
   R.game = data.game; R.pas = data.pas; R.pitches = data.pitches;
   R.draft = null; R.editing = null; R.selectedPitchId = null; R.emphasize = false;
   if (R.game.liveSit.openPaId && !curPa()) { R.game.liveSit.openPaId = null; }
-  R.state = R.game.liveSit.openPaId ? 'AWAIT_RESULT' : 'IDLE';
+  R.state = R.game.liveSit.openPaId ? 'AWAIT_ZONE' : 'IDLE';
   const last = R.pitches[R.pitches.length - 1];
   R.lastPitchType = last ? last.pitchType : null;
   try { localStorage.setItem(LS_LAST_GAME, gameId); } catch (e) { /* 何もしない */ }
@@ -108,7 +109,7 @@ async function openGameById(gameId) {
 async function reloadGame() {
   const data = await loadGame(R.game.id);
   R.game = data.game; R.pas = data.pas; R.pitches = data.pitches;
-  R.state = R.game.liveSit.openPaId ? 'AWAIT_RESULT' : 'IDLE';
+  R.state = R.game.liveSit.openPaId ? 'AWAIT_ZONE' : 'IDLE';
   R.draft = null; R.editing = null;
 }
 async function refreshReminders() {
@@ -160,40 +161,61 @@ async function runSaving(fn) {
 }
 
 // ---- 描画 ----
-// 記録タブの画面：① 状況・投手・打者 → ② 結果 → ③ コース・球種 → ④ ファウル・インプレーのくわしい結果
+// 記録タブの画面（v0.5）：① 打席のあいだ（IDLE：対戦と状況）／ ② 1球の入力（コース → 球種 → 結果を、1画面に並べる）／ ③ くわしく（ファウル・インプレー）
 function recordScreen() {
-  if (R.state === 'IDLE' || (R.showSit && R.state === 'AWAIT_RESULT')) return 1;
-  if (R.state === 'AWAIT_RESULT') return 2;
-  if (R.state === 'AWAIT_ZONE' || R.state === 'AWAIT_TYPE') return 3;
-  return 4;
+  if (R.state === 'IDLE') return 1;
+  if (R.state === 'AWAIT_ZONE' || R.state === 'AWAIT_TYPE' || R.state === 'AWAIT_RESULT') return 2;
+  return 3;
 }
-const STEP_NAMES = ['① 状況・打者', '② 結果', '③ コース・球種', '④ くわしく'];
-function buildStepNav(scr) {
-  return el('div', { id: 'step-nav', class: 'step-nav', role: 'list' }, STEP_NAMES.map(function (n, i) {
-    return el('span', { class: 'step-chip' + (scr === i + 1 ? ' on' : ''), role: 'listitem', 'aria-current': scr === i + 1 ? 'step' : null, text: n });
-  }));
+function inputOn() { return R.state === 'AWAIT_ZONE' || R.state === 'AWAIT_TYPE' || R.state === 'AWAIT_RESULT'; }
+function runnersText(s) {
+  return [[1, '一'], [2, '二'], [4, '三']].filter(function (d) { return (s.runners & d[0]) !== 0; }).map(function (d) { return d[1]; }).join('・');
 }
-// ②〜④の画面の上に出す、いまの状況の要約（押すと①へ）
-function buildSitSummary() {
+// ②の画面の上に出す、いまの状況（1行。押すと開いて直せる）と、対戦の1行
+function buildSitCompact() {
   const s = R.game.liveSit, t = sitText(s), pa = curPa(), p = curPitcher(), tm = prepTeamsById();
-  const runners = [[1, '一'], [2, '二'], [4, '三']].filter(function (d) { return (s.runners & d[0]) !== 0; }).map(function (d) { return d[1]; }).join('・');
-  return el('div', { id: 'sit-summary', class: 'card sum-card' }, [
-    el('p', { class: 'sum-line' }, [
-      el('strong', { text: t.inning + '　' }), bsoGroup('B', 'b', s.balls, 3), bsoGroup('S', 's', s.strikes, 2), bsoGroup('O', 'o', s.outs, 2),
-      el('span', { text: '　走者：' + (runners || 'なし') })
+  const open = R.sitOpen;
+  const kids = [
+    el('button', { type: 'button', class: 'sit-compact', id: 'sit-compact', 'aria-expanded': open ? 'true' : 'false', onclick: function () { R.sitOpen = !R.sitOpen; R.editing = null; renderRecord(); } }, [
+      el('strong', { class: 'sc-inning', text: t.inning }), bsoGroup('B', 'b', s.balls, 3), bsoGroup('S', 's', s.strikes, 2), bsoGroup('O', 'o', s.outs, 2),
+      el('span', { class: 'sc-run', text: runnersText(s) ? '走者 ' + runnersText(s) : '走者なし' }),
+      el('span', { class: 'sc-fix', 'aria-label': '状況を直す', text: open ? '▲' : '▼' })
     ]),
-    el('p', { class: 'sum-line sub' }, [el('span', { id: 'sum-matchup', text: '投手：' + withTeam(p.name, teamNameOf(p, tm)) + '（' + (p.hand === 'R' ? '右' : '左') + '）　打者：' + (pa ? withTeam(pa.batterName, teamNameOf(batterEntryOf(pa), tm)) + '（' + (pa.side === 'R' ? '右' : '左') + '）' : '') + '　' + (pa ? nthPaOf(pa, R.pas) + '打席目' : '') })]),
-    R.state === 'AWAIT_RESULT' ? el('button', { type: 'button', class: 'btn small', id: 'to-sit-btn', text: '① 状況・打者を直す', onclick: function () { R.showSit = true; renderRecord(); } }) : null
-  ]);
+    el('p', { class: 'sum-line sub', id: 'sum-matchup', text: withTeam(p.name, teamNameOf(p, tm)) + '（' + (p.hand === 'R' ? '右' : '左') + '）→ ' + (pa ? withTeam(pa.batterName, teamNameOf(batterEntryOf(pa), tm)) + '（' + (pa.side === 'R' ? '右' : '左') + '）　' + nthPaOf(pa, R.pas) + '打席目' : '') })
+  ];
+  if (open) kids.push(buildSituationBar());
+  return el('div', { id: 'sit-summary', class: 'card sum-card' }, kids);
 }
+// 「入力中の1球」の札：コース・球種・結果が、どこまで入ったかと、次に押す場所を見せる
+const SLIP_HINT = {
+  AWAIT_FOUL: 'ファウルの種類を押してください（押すと記録します）',
+  AWAIT_FOUL_DIR: 'ファウルの方向を押してください（押すと記録します）',
+  AWAIT_INPLAY: '打球のA・Bを先に押し（省いてもよい）、最後にCを押すと記録します',
+  AWAIT_OUTS: 'アウトはいくつ増えましたか（押すと記録します）'
+};
+function buildSlip() {
+  const d = R.draft || {}, pa = curPa(), side = pa ? pa.side : 'R', st = R.state;
+  const zoneV = d.row ? zoneLabel(d.row, d.col, side) : null;
+  const typeV = d.pitchType ? typeInfo(d.pitchType).name : null;
+  const resV = d.result ? RESULT_LABEL[d.result] : null;
+  const nextKey = st === 'AWAIT_ZONE' ? 'zone' : (st === 'AWAIT_TYPE' ? 'type' : (st === 'AWAIT_RESULT' ? 'result' : null));
+  const cell = function (key, no, name, val) {
+    const isNext = nextKey === key;
+    return el('div', { class: 'slip-cell' + (isNext ? ' next' : '') + (val ? ' done' : ''), 'data-slip': key }, [
+      el('span', { class: 'slip-l', text: no + ' ' + name }),
+      el('span', { class: 'slip-v', text: val || (isNext ? '▶ 押す' : '―') })
+    ]);
+  };
+  const kids = [el('div', { class: 'slip-row' }, [cell('zone', '①', 'コース', zoneV), cell('type', '②', '球種', typeV), cell('result', '③', '結果', resV)])];
+  if (SLIP_HINT[st]) kids.push(el('p', { class: 'slip-hint', id: 'slip-hint', text: SLIP_HINT[st] }));
+  return el('div', { id: 'pitch-slip', class: 'card slip', role: 'status', 'aria-label': '入力中の1球' }, kids);
+}
+// ファウル・インプレーのくわしい入力から、結果の選び直しへ戻る（コースと球種は残す）
 function backToResult() {
   if (R.isSaving) return;
-  R.draft = null; R.state = R.game.liveSit.openPaId ? 'AWAIT_RESULT' : 'IDLE'; renderRecord();
-}
-function backToZone() {
-  if (R.isSaving) return;
-  if (R.draft) { R.draft.foulType = null; R.draft.foulDir = undefined; R.draft.kind = null; R.draft.dir = null; R.draft.outcome = null; R.draft.outsAdded = null; }
-  R.state = 'AWAIT_TYPE'; renderRecord();
+  const d = R.draft;
+  if (d) { d.result = undefined; d.takenCall = undefined; d.callAuto = false; d.reaction = undefined; d.foulType = undefined; d.foulDir = undefined; d.kind = null; d.dir = null; d.outcome = null; d.outsAdded = null; }
+  R.state = d && d.pitchType ? 'AWAIT_RESULT' : (d && d.row ? 'AWAIT_TYPE' : 'AWAIT_ZONE'); renderRecord();
 }
 function renderRecord() {
   const panel = document.getElementById('panel-record');
@@ -213,22 +235,19 @@ function renderRecord() {
   if (!R.game) {
     kids.push(buildNoGame());
   } else {
-    if (R.state !== 'AWAIT_RESULT') R.showSit = false;
     const scr = recordScreen();
-    kids.push(buildStepNav(scr));
-    if (scr === 1) {                                                   // ① 状況・投手・打者
+    if (scr === 1) {                                                   // ① 打席のあいだ：対戦と状況
       kids.push(buildMatchupCard());
       kids.push(buildSituationBar());
-      if (R.state === 'AWAIT_RESULT') kids.push(el('button', { type: 'button', class: 'btn primary wide', id: 'to-result-btn', text: '② 結果の入力へ', onclick: function () { R.showSit = false; R.editing = null; renderRecord(); } }));
     } else {
-      kids.push(buildSitSummary());
-      if (scr === 2) kids.push(buildResultBar());                      // ② 結果
-      else if (scr === 3) {                                            // ③ コース・球種
-        kids.push(el('button', { type: 'button', class: 'btn back-btn', id: 'back-result-btn', text: '← ② 結果を選び直す', onclick: backToResult }));
+      kids.push(buildSitCompact());
+      kids.push(buildSlip());
+      if (scr === 2) {                                                 // ② 1球の入力：① コース → ② 球種 → ③ 結果
         kids.push(buildZone());
-        kids.push(buildStepArea());
-      } else {                                                         // ④ ファウル・インプレーのくわしい結果
-        kids.push(el('button', { type: 'button', class: 'btn back-btn', id: 'back-zone-btn', text: '← ③ コース・球種に戻る', onclick: backToZone }));
+        kids.push(buildTypeBar());
+        kids.push(buildResultBar());
+      } else {                                                         // ③ ファウル・インプレーのくわしい結果
+        kids.push(el('button', { type: 'button', class: 'btn back-btn', id: 'back-result-btn', text: '← 結果を選び直す', onclick: backToResult }));
         kids.push(buildStepArea());
       }
     }
@@ -238,6 +257,8 @@ function renderRecord() {
   panel.appendChild(el('div', { class: 'stack' }, kids));
   if (typeof awakeShow === 'function') awakeShow();
   if (R.isSaving) setBusy(true);
+  const nx = panel.querySelector('.sec.next');                      // 次に押す場所が画面の外なら、見える所までずらす
+  if (nx && nx.scrollIntoView) { try { nx.scrollIntoView({ block: 'nearest' }); } catch (e) { /* 何もしない */ } }
 }
 
 // ---- 試合の開始（5.2）----
@@ -259,7 +280,7 @@ function readChecked(container) {
 // 試合を閉じて、別の試合を始める画面に戻る（記録は残る）
 
 // ---- 状況の帯（5.6）----
-function canEditSit() { return R.state === 'IDLE' || R.state === 'AWAIT_RESULT'; }
+function canEditSit() { return R.state === 'IDLE' || inputOn(); }
 function buildSituationBar() {
   const s = R.game.liveSit;
   const t = sitText(s);
@@ -274,7 +295,7 @@ function buildSituationBar() {
   }));
   const items = el('div', { class: 'sit-items' }, [
     el('button', { type: 'button', class: 'sit-item', id: 'sit-inning', disabled: !can, text: t.inning, onclick: toggle('inning') }),
-    el('button', { type: 'button', class: 'sit-item', id: 'sit-count', 'aria-label': 'ボール' + s.balls + '　ストライク' + s.strikes, disabled: !(can && R.state === 'AWAIT_RESULT'), onclick: toggle('count') }, [bsoGroup('B', 'b', s.balls, 3), bsoGroup('S', 's', s.strikes, 2)]),
+    el('button', { type: 'button', class: 'sit-item', id: 'sit-count', 'aria-label': 'ボール' + s.balls + '　ストライク' + s.strikes, disabled: !(can && R.state !== 'IDLE'), onclick: toggle('count') }, [bsoGroup('B', 'b', s.balls, 3), bsoGroup('S', 's', s.strikes, 2)]),
     el('button', { type: 'button', class: 'sit-item' + emph, id: 'sit-outs', 'aria-label': s.outs + 'アウト', disabled: !can, onclick: toggle('outs') }, [bsoGroup('O', 'o', s.outs, 2)])
   ]);
   const bar = el('div', { id: 'situation-bar', class: 'card sit' }, [items, diamond]);
@@ -368,53 +389,71 @@ async function startNextPa() {
   const nl = Object.assign({}, R.game.liveSit, { balls: 0, strikes: 0, openPaId: pa.id });
   const ok = await runSaving(function () { return startPaTx(pa, nl); });
   if (!ok) return;
-  R.pas.push(pa); R.game.liveSit = nl; R.state = 'AWAIT_RESULT'; R.draft = null; R.emphasize = false; R.selectedPitchId = null;
+  R.pas.push(pa); R.game.liveSit = nl; R.state = 'AWAIT_ZONE'; R.draft = null; R.emphasize = false; R.selectedPitchId = null; R.sitOpen = false;
   renderRecord();
 }
 
-// ---- 打者・結果・ゾーン ----
+// ---- 結果・コース・球種（v0.5：① コース → ② 球種 → ③ 結果）----
 function resultRows() {
   const live = R.game ? R.game.liveSit : null;
   const b = live ? live.balls : 0;
   return [
     { cap: null, items: [
-      { result: 'TAKEN', call: 'B', reaction: 'NONE', label: b >= 3 ? '四球' : 'ボール', cls: 'res-TAKEN' },
-      { result: 'FOUL', call: null, reaction: null, label: 'ファウル', cls: 'res-FOUL' },
-      { result: 'HBP', call: null, reaction: null, label: '死球', cls: 'res-HBP' },
-      { result: 'INPLAY', call: null, reaction: null, label: 'インプレー', cls: 'res-INPLAY' }] },
+      { result: 'TAKEN', call: 'B', reaction: 'NONE', label: b >= 3 ? '四球' : 'ボール', sub: null, cls: 'res-TAKEN' },
+      { result: 'FOUL', call: null, reaction: null, label: 'ファウル', sub: null, cls: 'res-FOUL' },
+      { result: 'HBP', call: null, reaction: null, label: '死球', sub: null, cls: 'res-HBP' },
+      { result: 'INPLAY', call: null, reaction: null, label: 'インプレー', sub: null, cls: 'res-INPLAY' }] },
     { cap: null, items: [
-      { result: 'TAKEN', call: 'S', reaction: 'NONE', label: '見逃(無反)', cls: 'res-TAKEN' },
-      { result: 'TAKEN', call: 'S', reaction: 'BAT_OUT', label: '見逃(反有)', cls: 'res-TAKEN' },
-      { result: 'TAKEN', call: 'B', reaction: 'CHECK', label: '見逃(バ止)', cls: 'res-TAKEN' }] },
-    { cap: null, items: [
-      { result: 'MISS', call: null, reaction: 'TIMED', label: '空振', cls: 'res-MISS' },
-      { result: 'MISS', call: null, reaction: 'NO_TIMING', label: '空振(全無)', cls: 'res-MISS' }] }
+      { result: 'TAKEN', call: 'S', reaction: 'NONE', label: '見逃', sub: '無反', cls: 'res-LOOK' },
+      { result: 'TAKEN', call: 'S', reaction: 'BAT_OUT', label: '見逃', sub: '反有', cls: 'res-LOOK' },
+      { result: 'TAKEN', call: 'B', reaction: 'CHECK', label: '見逃', sub: 'バ止', cls: 'res-LOOK' },
+      { result: 'MISS', call: null, reaction: 'TIMED', label: '空振', sub: null, cls: 'res-MISS' },
+      { result: 'MISS', call: null, reaction: 'NO_TIMING', label: '空振', sub: '全無', cls: 'res-MISS' }] }
   ];
 }
+function oppCall(c) { return c === 'S' ? 'B' : 'S'; }
+// ［見逃しの判定］の表示：押したコースの位置から決まる判定（［逆にする］で入れ替え）
+function judgeNow(d) {
+  if (!d || !d.row) return null;
+  const z = takenCallFromZone(d.row, d.col);
+  return d.flip ? oppCall(z) : z;
+}
 function buildResultBar() {
-  const on = R.state === 'AWAIT_RESULT' || R.state === 'AWAIT_ZONE';
-  const sel = R.draft ? R.draft.result : null, selCall = R.draft ? R.draft.takenCall : null, selReact = R.draft ? R.draft.reaction : null;
-  const rows = [];
+  const on = R.state === 'AWAIT_RESULT';
+  const d = R.draft || {};
+  const j = judgeNow(d);
+  const judgeOn = (R.state === 'AWAIT_TYPE' || R.state === 'AWAIT_RESULT') && !!j;
+  const head = el('div', { class: 'sec-head' }, [
+    el('span', { class: 'sec-t', text: '③ 結果' }),
+    el('button', { type: 'button', class: 'btn small judge', id: 'taken-flip', disabled: !judgeOn, 'aria-label': '見逃しの判定を逆にする',
+      text: j ? '見逃しの判定：' + (j === 'S' ? 'ストライク' : 'ボール') + (d.flip ? '（逆）' : '') + ' ⇄' : '見逃しの判定：―',
+      onclick: function () { if (R.isSaving || !R.draft) return; R.draft.flip = !R.draft.flip; renderRecord(); } })
+  ]);
+  const rows = [head];
   resultRows().forEach(function (row) {
-    if (row.cap) rows.push(el('p', { class: 'res-cap', text: row.cap }));
-    rows.push(el('div', { class: 'btn-row wrap' }, row.items.map(function (c) {
-      const isOn = sel === c.result && (c.result !== 'TAKEN' || (selCall === c.call && selReact === c.reaction)) && (c.result !== 'MISS' || selReact === c.reaction);
-      return el('button', { type: 'button', class: 'btn res ' + c.cls + (isOn ? ' on' : ''), 'data-result': c.result, 'data-call': c.call || '', 'data-react': c.reaction || '', disabled: !on, 'aria-pressed': isOn ? 'true' : 'false', text: c.label, onclick: function () { onResultTap(c.result, c.call, c.reaction); } });
+    rows.push(el('div', { class: 'btn-row res-row' }, row.items.map(function (c) {
+      const full = c.label + (c.sub ? '(' + c.sub + ')' : '');
+      return el('button', { type: 'button', class: 'btn res ' + c.cls, 'data-result': c.result, 'data-call': c.call || '', 'data-react': c.reaction || '', disabled: !on, 'aria-label': full, onclick: function () { onResultTap(c.result, c.call, c.reaction); } },
+        c.sub ? [el('span', { class: 'rl-main', text: c.label }), el('span', { class: 'rl-sub', text: c.sub })] : [el('span', { class: 'rl-main', text: c.label })]);
     })));
   });
-  return el('div', { id: 'result-bar', class: 'card' }, rows);
+  return el('div', { id: 'result-bar', class: 'card sec' + (R.state === 'AWAIT_RESULT' ? ' next' : '') }, rows);
 }
 function onResultTap(r, call, reaction) {
   if (R.isSaving) return;
-  if (R.state !== 'AWAIT_RESULT' && R.state !== 'AWAIT_ZONE') return;
+  if (R.state !== 'AWAIT_RESULT' || !R.draft) return;
   if (typeof awakeTouch === 'function') awakeTouch();
-  if (!R.draft) R.draft = { pitchId: newId('p', Date.now(), Math.random()) };       // 球のIDは、入力を始めた時点で1つ作る
-  R.draft.result = r;
-  R.draft.takenCall = (r === 'TAKEN') ? call : undefined;                            // 見逃しのボール・ストライクの初期値（ゾーンを押すと、下で決め直す）
-  R.draft.callAuto = (r === 'TAKEN') && !(call === 'B' && reaction === 'NONE');      // ［ボール］以外の見逃しは、押したゾーンの位置で判定する（v0.3.4）
-  R.draft.reaction = reaction || undefined;                                          // 見逃し・空振りの反応
-  R.state = 'AWAIT_ZONE';
-  renderRecord();
+  const d = R.draft;
+  d.result = r;
+  d.reaction = reaction || undefined;                                                // 見逃し・空振りの反応
+  if (r === 'TAKEN') {
+    d.callAuto = !(call === 'B' && reaction === 'NONE');                             // ［ボール］以外の見逃しは、押したコースの位置で判定する（［判定を逆にする］で入れ替え。v0.3.4）
+    d.takenCall = d.callAuto ? judgeNow(d) : 'B';
+  } else { d.callAuto = false; d.takenCall = undefined; }
+  if (r === 'TAKEN' || r === 'MISS' || r === 'HBP') { commitPitch(); return; }
+  if (r === 'FOUL') { R.state = 'AWAIT_FOUL'; renderRecord(); return; }
+  d.kind = null; d.dir = null; d.outcome = null; d.outsAdded = null;
+  R.state = 'AWAIT_INPLAY'; renderRecord();
 }
 // ゾーンのとなりに出す、対戦打者の絵（動かない。左右どちらの打席かが分かる）
 function batterFigure(side) {
@@ -427,7 +466,7 @@ function batterFigure(side) {
 function buildZone() {
   const pa = curPa();
   const side = pa ? pa.side : null;
-  const on = R.state === 'AWAIT_ZONE' || R.state === 'AWAIT_TYPE';
+  const on = inputOn();
   const d = R.draft;
   const rows = [];
   for (let r = 1; r <= 5; r++) {
@@ -437,25 +476,36 @@ function buildZone() {
         'aria-label': (side ? zoneLabel(r, c, side) : '行' + r + '列' + c), 'aria-pressed': sel ? 'true' : 'false', text: sel ? '●' : '', onclick: function () { onZoneTap(r, c); } }));
     }
   }
-  const cap = side ? el('p', { class: 'zone-cap ' + (side === 'R' ? 'right' : 'left'), text: side === 'R' ? '内角側 ▶' : '◀ 内角側' }) : null;
-  return el('div', { class: 'card' }, [
-    el('h2', { text: 'コース（投手から見て）' }),
-    el('div', { class: 'zone-row' + (side === 'L' ? ' left' : '') }, [el('div', { class: 'zone-col' }, [cap, el('div', { id: 'zone-grid', class: 'zone' }, rows)]), batterFigure(side)]),
-    (d && d.result === 'TAKEN' && d.row) ? el('div', { class: 'btn-row' }, [
-      el('span', { id: 'taken-call', text: '判定：' + (d.takenCall === 'S' ? 'ストライク' : 'ボール') }),
-      el('button', { type: 'button', class: 'btn small', id: 'taken-flip', text: '判定を逆にする', onclick: function () { if (R.isSaving) return; d.takenCall = (d.takenCall === 'S') ? 'B' : 'S'; renderRecord(); } }),
-      (d.takenCall !== takenCallFromZone(d.row, d.col)) ? el('span', { id: 'taken-warn', class: 'zone-cap', text: '※押したマスの位置と判定が違います' }) : null
-    ]) : ((d && d.result === 'MISS' && d.row) ? el('div', { class: 'btn-row' }, [el('span', { id: 'miss-call', text: '判定：ストライク（空振りは、ゾーンの外でもストライク）' })]) : null)
+  const cap = el('p', { class: 'zone-cap ' + (side === 'L' ? 'left' : 'right') }, [
+    el('span', { class: 'sec-t', text: '① コース（投手視点）' }),
+    side ? el('span', { class: 'zone-in-note', text: side === 'R' ? '内角側 ▶' : '◀ 内角側' }) : null
+  ]);
+  return el('div', { id: 'sec-zone', class: 'card sec' + (R.state === 'AWAIT_ZONE' ? ' next' : '') }, [
+    el('div', { class: 'zone-row' + (side === 'L' ? ' left' : '') }, [el('div', { class: 'zone-col' }, [cap, el('div', { id: 'zone-grid', class: 'zone' }, rows)]), batterFigure(side)])
   ]);
 }
 function onZoneTap(row, col) {
   if (R.isSaving) return;
-  if (R.state !== 'AWAIT_ZONE' && R.state !== 'AWAIT_TYPE') return;
+  if (!inputOn()) return;
   if (typeof awakeTouch === 'function') awakeTouch();
+  if (!R.draft) R.draft = { pitchId: newId('p', Date.now(), Math.random()) };         // 球のIDは、入力を始めた時点で1つ作る
   R.draft.row = row; R.draft.col = col;
-  if (R.draft.result === 'TAKEN' && R.draft.callAuto) R.draft.takenCall = takenCallFromZone(row, col);   // 見逃し（［ボール］以外）は、投げた位置で、ストライク（ゾーン内）かボール（ゾーン外）が決まる（［判定を逆にする］で直せる。v0.3.4）
-  R.state = 'AWAIT_TYPE';
+  R.state = R.draft.pitchType ? 'AWAIT_RESULT' : 'AWAIT_TYPE';                       // 球種が入っていれば、結果へ。選び直しでも、先へ進める
   renderRecord();
+}
+function buildTypeBar() {
+  const st = R.state;
+  const on = st === 'AWAIT_TYPE' || st === 'AWAIT_RESULT';
+  const sel = R.draft ? R.draft.pitchType : null;
+  return el('div', { id: 'sec-type', class: 'card sec' + (st === 'AWAIT_TYPE' ? ' next' : '') }, [
+    el('div', { class: 'btn-row wrap type-row' }, curPitcher().pitchTypes.map(function (code) {
+      const t = typeInfo(code);
+      const prev = !sel && R.lastPitchType === code;
+      return el('button', { type: 'button', class: 'btn ptype' + (sel === code ? ' on' : '') + (prev ? ' prev' : ''), 'data-type': code, disabled: !on, 'aria-pressed': sel === code ? 'true' : 'false', 'aria-label': '② 球種：' + t.name, style: { borderTopColor: t.color }, onclick: function () { onPitchTypeTap(code); } }, [
+        el('span', { class: 'pt-name', text: t.name })
+      ]);
+    }))
+  ]);
 }
 
 // ---- 球種・ファウル・インプレー ----
@@ -463,16 +513,7 @@ function buildStepArea() {
   const st = R.state;
   const box = el('div', { id: 'step-area', class: 'card' });
   const d = R.draft;
-  if (st === 'AWAIT_TYPE') {
-    box.appendChild(el('h2', { text: '球種' }));
-    box.appendChild(el('div', { class: 'btn-row wrap' }, curPitcher().pitchTypes.map(function (code) {
-      const t = typeInfo(code);
-      const prev = R.lastPitchType === code;
-      return el('button', { type: 'button', class: 'btn ptype' + (prev ? ' prev' : ''), 'data-type': code, onclick: function () { onPitchTypeTap(code); } }, [
-        el('span', { class: 'dot', style: { background: t.color }, text: t.code }), el('span', { text: t.name })
-      ]);
-    })));
-  } else if (st === 'AWAIT_FOUL') {
+  if (st === 'AWAIT_FOUL') {
     box.appendChild(el('h2', { text: 'ファウルの種類' }));
     box.appendChild(el('div', { class: 'btn-row wrap' }, FOUL_ORDER.map(function (f) {
       return el('button', { type: 'button', class: 'btn', 'data-foul': f, text: FOUL_LABEL[f], onclick: function () { onFoulTypeTap(f); } });
@@ -491,24 +532,16 @@ function buildStepArea() {
     })));
     box.appendChild(el('p', { class: 'sub', text: '結果：' + OUTCOME_LABEL[d.outcome] }));
     box.appendChild(el('div', { class: 'btn-row' }, [el('button', { type: 'button', class: 'btn small', text: '結果を選び直す', onclick: function () { R.draft.outcome = null; R.state = 'AWAIT_INPLAY'; renderRecord(); } })]));
-  } else if (st === 'IDLE') {
-    box.appendChild(el('p', { class: 'sub', text: '打者のボタンを押してください' }));
-  } else if (st === 'AWAIT_RESULT') {
-    box.appendChild(el('p', { class: 'sub', text: '結果を選んでください' }));
-  } else if (st === 'AWAIT_ZONE') {
-    box.appendChild(el('p', { class: 'sub', text: 'コースを押してください' }));
   }
   return box;
 }
 function onPitchTypeTap(code) {
-  if (R.isSaving || R.state !== 'AWAIT_TYPE') return;
+  if (R.isSaving) return;
+  if (R.state !== 'AWAIT_TYPE' && R.state !== 'AWAIT_RESULT') return;
   if (typeof awakeTouch === 'function') awakeTouch();
-  const d = R.draft;
-  d.pitchType = code;
-  if (d.result === 'TAKEN' || d.result === 'MISS' || d.result === 'HBP') { commitPitch(); return; }
-  if (d.result === 'FOUL') { R.state = 'AWAIT_FOUL'; renderRecord(); return; }
-  d.kind = null; d.dir = null; d.outcome = null; d.outsAdded = null;
-  R.state = 'AWAIT_INPLAY'; renderRecord();
+  R.draft.pitchType = code;
+  R.state = 'AWAIT_RESULT';
+  renderRecord();
 }
 function onFoulTypeTap(t) {
   if (R.isSaving || R.state !== 'AWAIT_FOUL') return;
@@ -605,8 +638,8 @@ async function commitPitch() {
   R.pas = R.pas.map(function (a) { return a.id === newPa.id ? newPa : a; });
   R.game.liveSit = nl;
   R.lastPitchType = d.pitchType;
-  R.draft = null; R.editing = null; R.emphasize = false;
-  R.state = cnt.paEnd ? 'IDLE' : 'AWAIT_RESULT';
+  R.draft = null; R.editing = null; R.emphasize = false; R.sitOpen = false;
+  R.state = cnt.paEnd ? 'IDLE' : 'AWAIT_ZONE';
   R.selectedPitchId = pitch.id;
   showNotice('', false);
   renderRecord();
@@ -622,7 +655,7 @@ function buildUndoRow() {
   const lastPa = R.pas[R.pas.length - 1];
   const canReopen = !pa && lastPa && lastPa.endType === 'SKIPPED';
   const canUndo = !!R.draft || emptyOpen || canReopen || hasPitch;
-  const canClose = R.state === 'AWAIT_RESULT' && pa && paPitchCount(pa.id) >= 1;
+  const canClose = R.state === 'AWAIT_ZONE' && !R.draft && pa && paPitchCount(pa.id) >= 1;
   return el('div', { class: 'btn-row undo-row' }, [
     el('button', { type: 'button', class: 'btn undo', id: 'undo-btn', text: '直前の1球を取り消す', disabled: !canUndo, onclick: undoLastPitch }),
     canClose ? el('button', { type: 'button', class: 'btn', id: 'close-pa-btn', text: '打席を閉じる', onclick: closePa }) : null
@@ -633,7 +666,7 @@ async function undoLastPitch() {
   if (R.isSaving || !R.game) return;
   if (typeof awakeTouch === 'function') awakeTouch();
   if (R.draft) {                                                      // ① 入力の途中を捨てる
-    R.draft = null; R.state = R.game.liveSit.openPaId ? 'AWAIT_RESULT' : 'IDLE'; renderRecord(); return;
+    R.draft = null; R.state = R.game.liveSit.openPaId ? 'AWAIT_ZONE' : 'IDLE'; renderRecord(); return;
   }
   const pa = curPa();
   const lastPa = R.pas[R.pas.length - 1];
@@ -650,7 +683,7 @@ async function undoLastPitch() {
   renderRecord();
 }
 async function closePa() {
-  if (R.isSaving || R.state !== 'AWAIT_RESULT') return;
+  if (R.isSaving || R.state !== 'AWAIT_ZONE' || R.draft) return;
   if (typeof awakeTouch === 'function') awakeTouch();
   const pa = curPa();
   if (!pa || paPitchCount(pa.id) < 1) return;
